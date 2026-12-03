@@ -26,7 +26,7 @@ VTIL chooses its native architecture when it is compiled (`_M_IX86`): built as a
 - the emulator, which runs the decryption blocks of the VM natively to compute the next instruction pointer: x86 assembly in the 32-bit build (`emulator/emulator.cpp`), checked by [`tests/emulator_test.cpp`](tests/emulator_test.cpp) on random blocks (registers, 8 / 16-bit parts, flags);
 - VTIL's x86 code generation in `basic_block` (`vemit` assembled with the x86 assembler).
 
-The x86 port is built, its emulator tested, and it was run against a program protected with the official **VMProtect 3.11 demo** (its own test program, [`tests/vmp_target.c`](tests/vmp_target.c), unpacked first): NoVmp32 finds the VM entries, so the x86 port's detection, image handling and VM-entry discovery work. The x64 lifter behaves as before.
+The x86 port is built, its emulator tested, and it **lifts VMProtect 3.0.9 x86**: on the devirtualizeme32 sample its three VMs, chained by their native calls, give 1054 VTIL instructions optimized to 247, the same on every run (the fixes came from [vmpeel](https://github.com/EGKrb/vmpeel), listed in [`third_party/FATHOM.md`](third_party/FATHOM.md): the x86 forms of the VM entry and handlers, 4-byte context slots, the deobfuscator's liveness on x86, VTIL's 64-bit bit vectors and its 32-bit pointer distances). Against a program protected with the official **VMProtect 3.11 demo** ([`tests/vmp_target.c`](tests/vmp_target.c), unpacked first) NoVmp32 finds the VM entries. The x64 lifter behaves as before.
 
 ## VMProtect versions
 

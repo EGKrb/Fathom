@@ -105,8 +105,13 @@ namespace vmp
 	{
 		if constexpr ( native_x86 )
 		{
-			return ins.is( X86_INS_MOV, { X86_OP_REG, X86_OP_IMM } ) &&
-				( uint64_t ) ( uint32_t ) ins.operands[ 1 ].imm == ( uint64_t ) ( uint32_t ) ( image_base + ins.address );
+			const uint32_t self = uint32_t( image_base + ins.address );
+			if ( ins.is( X86_INS_MOV, { X86_OP_REG, X86_OP_IMM } ) )
+				return uint32_t( ins.operands[ 1 ].imm ) == self;
+			// vmp-fusion: LEA r32, [absolute] of its own address, as VMProtect 3.0.9 x86 writes it
+			return ins.is( X86_INS_LEA, { X86_OP_REG, X86_OP_MEM } ) &&
+				ins.operands[ 1 ].mem.base == X86_REG_INVALID && ins.operands[ 1 ].mem.index == X86_REG_INVALID &&
+				uint32_t( ins.operands[ 1 ].mem.disp ) == self;
 		}
 		else
 		{

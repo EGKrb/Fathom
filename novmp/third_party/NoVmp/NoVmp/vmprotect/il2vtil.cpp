@@ -19,6 +19,7 @@
 #include <functional>
 #include <vector>
 #include "architecture.hpp"
+#include "native.hpp"
 
 namespace vmp
 {
@@ -63,15 +64,18 @@ namespace vmp
 	static constexpr vtil::register_desc FLAG_DF = vtil::REG_FLAGS.select( 1, 10 );
 	static constexpr vtil::register_desc FLAG_OF = vtil::REG_FLAGS.select( 1, 11 );
 
+	// The VM's registers are native-size slots of its context: 8 bytes on x64, 4 on x86 (vmp-fusion: NoVmp cut
+	// the context in 8-byte slots on x86 too, which made registers of 64 bits where VTIL's x86 has 32)
 	static constexpr vtil::register_desc make_virtual_register( uint8_t context_offset, uint8_t size )
 	{
-		fassert( ( ( context_offset & 7 ) + size ) <= 8 && size );
+		constexpr uint8_t slot = vmp::native_size;
+		fassert( ( ( context_offset % slot ) + size ) <= slot && size );
 
 		return {
 			vtil::register_virtual,
-			( size_t ) context_offset / 8,
+			( size_t ) context_offset / slot,
 			size * 8,
-			( context_offset % 8 ) * 8
+			( context_offset % slot ) * 8
 		};
 	}
 
@@ -765,6 +769,17 @@ namespace vmp
 
 	void translate( vtil::basic_block* fl, const arch::instruction& ins )
 	{
+		// vmp-fusion: NOVMP_TRACE=1 lists the virtual instructions as they are translated (which one failed)
+		static const bool trace = std::getenv( "NOVMP_TRACE" ) != nullptr;
+		if ( trace )
+		{
+			std::string params;
+			for ( size_t k = 0; k < ins.parameters.size(); k++ )
+				params += vtil::format::str( " %llx:%d", ( unsigned long long ) ins.parameters[ k ],
+											 k < ins.parameter_sizes.size() ? ( int ) ins.parameter_sizes[ k ] : -1 );
+			std::printf( "[il] %s%s (delta %d)\n", ins.op.data(), params.c_str(), ins.stack_delta );
+			std::fflush( stdout );
+		}
 		for ( auto& converter : converters )
 		{
 			if ( converter.convert( fl, ins ) )

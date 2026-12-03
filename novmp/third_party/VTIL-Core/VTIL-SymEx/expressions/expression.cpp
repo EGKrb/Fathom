@@ -186,6 +186,18 @@ namespace vtil::symbolic
 					update( false );
 					break;
 				}
+				// vmp-fusion (VTIL-Core issue #84, needed by thresh): when zero-extending, the bits shifted
+				// out of the original width must stay discarded: (zext(x) << y) & fill(old_size).
+				//
+				if ( !signed_cast && new_size > value.size() )
+				{
+					bitcnt_t old_size = value.size();
+					auto lhs_v = std::move( lhs );
+					auto rhs_v = std::move( rhs );
+					*this = ( std::move( lhs_v ).resize( new_size, false ) << rhs_v ) & expression{ math::fill( old_size ), new_size };
+					break;
+				}
+				[[fallthrough]];
 			case math::operator_id::shift_right:
 				// If we're zero-extending the result:
 				//

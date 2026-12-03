@@ -127,6 +127,12 @@ namespace vmp::arch
 		if ( ( abs( offset ) & 1 ) != 0 )
 			return false;
 
+		// vmp-fusion: LEA vsp, [vsp + offset], as VMProtect 3.0.9 x86 shifts its stack
+		if ( i.id == X86_INS_LEA && i.operands.size() == 2 && i.operands[ 0 ].type == X86_OP_REG &&
+			 i.operands[ 0 ].reg == vstate->reg_vsp && i.operands[ 1 ].type == X86_OP_MEM &&
+			 i.operands[ 1 ].mem.base == vstate->reg_vsp && i.operands[ 1 ].mem.index == X86_REG_INVALID )
+			return i.operands[ 1 ].mem.disp == offset;
+
 		if ( offset > 0 )
 		{
 			return 
@@ -1518,8 +1524,11 @@ namespace vmp::arch
 					if ( ins.operands[ j ].type == X86_OP_MEM )
 					{
 						// TODO in case: Handle this instruction
-						fassert( ins.operands[ j ].mem.index != vstate->reg_vsp );
-						fassert( ins.operands[ j ].mem.base != vstate->reg_vsp );
+						// vmp-fusion: say which instruction (the asserts named none); LEA reads no memory: LEA vsp,
+						// [vsp + n] is a stack adjustment, counted below (VMProtect 3.0.9 x86 writes it)
+						if ( ins.id != X86_INS_LEA &&
+							 ( ins.operands[ j ].mem.index == vstate->reg_vsp || ins.operands[ j ].mem.base == vstate->reg_vsp ) )
+							vtil::logger::error( "Unhandled access to the virtual stack: %s", ins.to_string() );
 					}
 				}
 			}

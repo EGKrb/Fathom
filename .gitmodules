@@ -12,3 +12,6 @@
 [submodule "src/third_party/GleeBug"]
 	path = src/third_party/GleeBug
 	url = ../../x64dbg/GleeBug
+[submodule "vmpeel"]
+	path = vmpeel
+	url = ../../EGKrb/vmpeel

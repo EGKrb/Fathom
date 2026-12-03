@@ -8,6 +8,35 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.12.0] - 2026-12-03
+
+### Added
+- **vmpeel** ([EGKrb/vmpeel](https://github.com/EGKrb/vmpeel), the `vmpeel` submodule, shipped in `vmpeel\`):
+  VMProtect 3.x devirtualization by several engines behind one front end, and the peeling of packers, protectors
+  and obfuscators. ExtraCmds commands on the module being debugged: `vmpeel.scan` (its VM entries, read from
+  memory, and their family 3.0 – 3.5 / 3.6 – 3.11), `vmpeel.devirt` (each VM through NoVmp / NoVmp32, MogVMP or
+  the dynamic engine on Unicorn and Triton, `engine:` to choose), `vmpeel.identify` and `vmpeel.peel` (on the
+  module's file: what protects it, then every layer taken off, an emulated Windows loader for native packers),
+  `vmpeel.setup` (its Python packages). Test: `extracmds/tests/test_vmpeel.py` (x32: devirtualizeme32 scanned and
+  devirtualized from memory; x64: the VMProtect 3.11 demo identified and unpacked).
+
+### Changed
+- **NoVmp32 lifts VMProtect 3.0.9 x86** (devirtualizeme32: three VMs chained by their native calls, 1054 VTIL
+  instructions optimized to 247), with vmpeel's fixes (`novmp/third_party/FATHOM.md`): the x86 relocation load
+  as `mov r32, 0` with a base relocation, the self-reference `lea r32, [own address]`, the rolling key updated in
+  place, `lea vsp, [vsp ± n]` as a stack shift, 4-byte context slots, the deobfuscator's liveness keyed by
+  extended register names, VTIL's bit vectors up to 64 bits on a 32-bit host.
+- `remill\build.ps1` prefers Visual Studio 2022 (what LLVM's superbuild and its users must share).
+
+### Fixed
+- **VTIL, 32-bit pointer distances**: the x values of a 32-bit pointer are truncated, so `x - 0x14` wrapped for a
+  small x and two pointers a constant apart looked unrelated; as the x values come from random hashes, about one
+  NoVmp32 run in ten lost a memory trace (a VM exit not seen as a native call, the lifting stopped). Deltas are
+  now compared modulo the pointer's size.
+- VTIL: `resize` of a left shift when zero-extending (VTIL-Core issue #84).
+- remill (`remill-lift-17.exe`) and its superbuild are built from a substituted drive: the executables no longer
+  hold the builder's user profile path.
+
 ## [1.11.1] - 2026-11-27
 
 ### Fixed

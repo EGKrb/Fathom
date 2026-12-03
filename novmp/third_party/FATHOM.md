@@ -39,3 +39,26 @@ routine's architecture is x86 (it only handled amd64).
 - VMProtect 3.6 – 3.11 save the context at the VM entry by a mix of `push r` and `mov [rsp + off], r` and have no
   such reloc load in the push block: that is detected and reported (`vtil::logger::error`, caught per VM) instead
   of asserting on a wrong context. `NOVMP_DEBUG_VMENTER=1` dumps the deobfuscated VM-entry stream.
+
+**VMProtect 3.0.9 x86 lifted** (from [vmpeel](https://github.com/EGKrb/vmpeel), where these were found on the
+devirtualizeme32 sample: its three VMs now lift and optimize, 1054 VTIL instructions to 247):
+
+- `NoVmp/vmprotect/subroutines.cpp`: the x86 relocation load is also `mov r32, 0` whose immediate carries a base
+  relocation (`HIGHLOW` fixup), which the image-address rule missed; the rolling key updated in place
+  (`xor r, key` then `xor key, r`); the deobfuscator's liveness keyed by the extended register names (on x86 the
+  writes to VSP looked dead and `lea ebp, [ebp + 4]` was dropped);
+- `NoVmp/vmprotect/native.hpp`: the self-reference `lea r32, [own address]`;
+- `NoVmp/vmprotect/architecture.cpp`: `lea vsp, [vsp ± n]` as a stack shift (and an access to the virtual stack
+  this lifter does not handle is reported with its instruction instead of an assertion);
+- `NoVmp/vmprotect/il2vtil.cpp`: the VM's registers as native-size context slots (4 bytes on x86, NoVmp cut the
+  context in 8-byte slots); `NOVMP_TRACE=1` lists the virtual instructions as they are translated.
+
+VTIL:
+
+- `VTIL-Common/math/bitwise.hpp`: `bit_vector::resize` accepts up to 64 bits, not the host's pointer size (the
+  64-bit products of the x86 VMs);
+- `VTIL-Architecture/symex/pointer.cpp`: the distance between two pointers compares their x values modulo the
+  pointer's size (32-bit pointers' x values are truncated, `x - 0x14` wrapped for small hashes, and as the hashes
+  are random a 32-bit trace through memory failed in about one run in ten);
+- `VTIL-SymEx/expressions/expression.cpp`: `resize` of a left shift when zero-extending keeps the bits shifted out
+  of the original width discarded (VTIL-Core issue #84).

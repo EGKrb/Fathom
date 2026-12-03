@@ -11,6 +11,7 @@ Prerequisites (see README.md, "Compiler"):
   - decompiler\build-x64\Decompiler.dp64 and decompiler\build-x32\Decompiler.dp32 built (decompiler\build.ps1)
   - novmp\build\NoVmp.exe, vtildump.exe and novmp\build32\NoVmp32.exe, vtildump32.exe built (novmp\build.ps1)
   - remill\dist staged (remill\build.ps1)
+  - vmpeel\dist\vmpeel_<version>.zip (the submodule's tools\make-release.ps1, or its release archive)
   - build-cross-x64\minidump.exe built (tools\build-minidump-viewer.ps1)
 
 Steps:
@@ -54,6 +55,9 @@ $required = @(
 )
 foreach ($file in $required) {
     if (-not (Test-Path (Join-Path $root $file))) { throw "missing $file, build it first" }
+}
+if (-not (Get-ChildItem (Join-Path $root 'vmpeel\dist') -Filter 'vmpeel_*.zip' -ErrorAction SilentlyContinue)) {
+    throw 'missing vmpeel\dist\vmpeel_<version>.zip: vmpeel\tools\make-release.ps1 first (or its release archive there)'
 }
 $commit = (git -C $root rev-parse HEAD).Trim()
 if (git -C $root status --porcelain --untracked-files=no -- src pybridge/src triton/src decompiler/src extracmds/src) {
@@ -156,6 +160,17 @@ foreach ($item in 'fathom_angr.py', 'fathom_miasm.py', 'requirements.txt', 'READ
 }
 Get-ChildItem -Recurse -Directory $analysis -Filter '__pycache__' | Remove-Item -Recurse -Force
 
+# vmpeel (vmpeel.* commands of ExtraCmds): its release archive, built in the submodule by vmpeel\tools\make-release.ps1
+# (dist\vmpeel_<version>.zip: vmpfuse.py, src\py\, dist\ with its engines), extracted without its root folder
+$vmpeelZip = Get-ChildItem (Join-Path $root 'vmpeel\dist') -Filter 'vmpeel_*.zip' | Sort-Object LastWriteTime | Select-Object -Last 1
+$vmpeel = Join-Path $main 'vmpeel'
+$vmpeelStage = Join-Path $package 'vmpeel-zip'
+Expand-Archive -Force $vmpeelZip.FullName $vmpeelStage
+$vmpeelRoot = Get-ChildItem -Directory $vmpeelStage | Select-Object -First 1
+Move-Item $vmpeelRoot.FullName $vmpeel
+Remove-Item -Recurse -Force $vmpeelStage
+"vmpeel: $($vmpeelZip.Name)"
+
 # Licenses
 $licenses = Join-Path $main 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
@@ -190,6 +205,8 @@ foreach ($dep in @{ 'LLVM' = 'llvm-prefix\src\llvm\llvm\LICENSE.TXT'; 'XED' = 'x
 }
 # miasm (GPL-2.0-or-later)
 Copy-Item (Join-Path $root 'analysis\LICENSE.miasm') (Join-Path $licenses 'miasm-LICENSE.txt')
+# vmpeel (GPL-3.0); its third-party components and their licenses are listed in vmpeel\README.md
+Copy-Item (Join-Path $vmpeel 'LICENSE.GPL-3.0') (Join-Path $licenses 'vmpeel-LICENSE.txt')
 # Libraries linked into minidump.exe
 $viewerLicenses = @{ 'json' = 'LICENSE.MIT'; 'cpp-httplib' = 'LICENSE'; 'linux-pe' = 'LICENSE.md'; 'udmp-parser' = 'LICENSE' }
 foreach ($name in $viewerLicenses.Keys) {

@@ -19,6 +19,8 @@ The code is read from the process memory (unpacked, decrypted or patched code as
 2. remill itself with the clang-cl of that LLVM (remill uses `__int128` and GCC attributes that MSVC lacks), against the sleigh of the superbuild (`-DREMILL_FETCH_SLEIGH=OFF`), with `_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH` (Visual Studio's C++ library asks for clang 19);
 3. `remill\dist`: `remill-lift-17.exe` and the x86 / x64 semantics next to it (`semantics\*.bc`). LLVM is built without zlib and zstd, so the executable needs only Windows and the Visual C++ runtime.
 
+The paths of the build are compiled into the executables (LLVM's and remill's sources in their messages, remill's build tree as a search path for the semantics). To keep the builder's user name out of them, run the script from a substituted drive: `subst L: %USERPROFILE%`, then `powershell -File L:\<path to remill>\build.ps1 -Deps L:\remill-deps` (Fathom's releases are built so).
+
 ## Changes to remill
 
 See [`third_party/FATHOM.md`](third_party/FATHOM.md): the semantics are also looked for next to the executable (`semantics\`), so that remill works wherever it is installed; LLVM is built with clang only (not lld and clang-tools-extra, which remill does not use), without zlib and zstd.

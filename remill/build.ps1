@@ -10,7 +10,12 @@ param(
 $ErrorActionPreference = 'Stop'
 
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-$vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+# VS 2022 first: the dependencies (MSVC) and what links them (clang-cl, MSVC's STL) must agree; a newer Visual
+# Studio, which vswhere -latest would pick, has another STL
+$vs = @("${env:ProgramFiles}\Microsoft Visual Studio\2022\Community", "${env:ProgramFiles}\Microsoft Visual Studio\2022\Professional",
+        "${env:ProgramFiles}\Microsoft Visual Studio\2022\Enterprise", "${env:ProgramFiles}\Microsoft Visual Studio\2022\BuildTools") |
+    Where-Object { Test-Path "$_\VC\Auxiliary\Build\vcvarsall.bat" } | Select-Object -First 1
+if (-not $vs) { $vs = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath }
 if (-not $vs) { throw 'no Visual Studio with the C++ tools' }
 $vcvarsall = Join-Path $vs 'VC\Auxiliary\Build\vcvarsall.bat'
 $env:PATH = (Split-Path $vswhere) + ';' + $env:PATH

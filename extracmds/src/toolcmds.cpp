@@ -17,6 +17,15 @@
 //                                        Ninja at address
 //   remill.lift [address[, size]]        the function lifted to LLVM IR by remill
 //   revng.decompile [address]            the function decompiled to C by rev.ng (built for Windows)
+//   vmpeel.scan [address]                vmpeel (vmpeel\): the VMProtect 3.x VM entries of the module that
+//                                        contains address, read from memory, and their family; $result = count
+//   vmpeel.devirt [address[, rva ...]]   vmpeel's devirtualization of that module: each VM through the engines
+//                                        of its family (NoVmp / NoVmp32, MogVMP, the dynamic engine), with
+//                                        engine:<auto|novmp|mog|dyn>; $result = the VMs devirtualized
+//   vmpeel.identify [address]            vmpeel's peel: the packers, protectors and obfuscators of the module's
+//                                        file; $result = what it found
+//   vmpeel.peel [address]                every layer taken off the module's file; $result = the layers
+//   vmpeel.setup                         installs vmpeel's Python packages (pip install -r vmpeel\requirements.txt)
 #include "toolcmds.h"
 
 #include "common.h"
@@ -395,6 +404,256 @@ namespace
         return true;
     }
 
+    // -------------------------------------------------------------------------------------- vmpeel ---
+    // vmpeel (https://github.com/EGKrb/vmpeel): vmpeel\ in a release (vmpfuse.py, src\py\, dist\ with its
+    // engines), ..\vmpeel for a development build (the submodule, after its build.ps1)
+    std::wstring VmpeelDir()
+    {
+        auto folder = FindFolder({ L"vmpeel", L"..\\vmpeel" }, L"vmpfuse.py");
+        if(folder.empty())
+            _plugin_logputs(LOG_PREFIX "vmpeel\\ not found (vmpfuse.py)");
+        return folder;
+    }
+
+    // its Python: vmpeel\.venv if there is one, else the PATH's (vmpeel.setup installs the packages)
+    std::wstring VmpeelPython(const std::wstring & folder)
+    {
+        const std::wstring venv = folder + L"\\.venv\\Scripts\\python.exe";
+        if(GetFileAttributesW(venv.c_str()) != INVALID_FILE_ATTRIBUTES)
+            return venv;
+        return FindPython();
+    }
+
+    bool RunVmpeel(const std::wstring & folder, const std::wstring & arguments, const std::wstring & workdir)
+    {
+        auto python = VmpeelPython(folder);
+        if(python.empty())
+        {
+            _plugin_logputs(LOG_PREFIX "vmpeel: Python not found on the PATH (python.exe or py.exe)");
+            return false;
+        }
+        return RunToLog(QuoteArgument(python) + L" -X utf8 " + QuoteArgument(folder + L"\\vmpfuse.py") + L" " + arguments, workdir, L"vmpeel");
+    }
+
+    // The path of the module's file (what peel works on: the file as it was before the loader ran)
+    bool ModuleFile(duint address, std::string & path, std::string & name)
+    {
+        bool ok = false;
+        const duint base = DbgEval(("mod.base(" + Hex(address) + ")").c_str(), &ok);
+        char modulePath[MAX_PATH] = "";
+        if(!ok || !base || !DbgFunctions()->ModPathFromAddr(base, modulePath, _countof(modulePath)) || !*modulePath)
+        {
+            _plugin_logprintf(LOG_PREFIX "no module file at %s\n", Hex(address).c_str());
+            return false;
+        }
+        path = modulePath;
+        char moduleName[MAX_MODULE_SIZE] = "";
+        DbgGetModuleAt(base, moduleName);
+        name = moduleName;
+        return true;
+    }
+
+    // vmpeel.scan [address]: vmpfuse-vtil scan (vmpfuse-vtil32 for an x86 module) on the module read from memory
+    bool CbVmpeelScan(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = VmpeelDir();
+        if(folder.empty())
+            return false;
+        std::string file, name;
+        duint base = 0;
+        WORD machine = 0;
+        if(!DumpModule(address, L"vmpeel", file, base, name, machine))
+            return false;
+        const std::wstring tool = machine == IMAGE_FILE_MACHINE_I386 ? L"vmpfuse-vtil32.exe" : L"vmpfuse-vtil.exe";
+        if(GetFileAttributesW((folder + L"\\dist\\" + tool).c_str()) == INVALID_FILE_ATTRIBUTES)
+        {
+            _plugin_logprintf(LOG_PREFIX "vmpeel: dist\\%s not found\n", Utf16ToUtf8(tool).c_str());
+            return false;
+        }
+        const auto work = Utf8ToUtf16(file.substr(0, file.find_last_of('\\')));
+        const std::wstring json = work + L"\\scan.json";
+        DeleteFileW(json.c_str());
+        _plugin_logprintf(LOG_PREFIX "vmpeel: VM entries of %s (%s, image read from memory)\n", name.c_str(), Hex(base).c_str());
+        // the readable report in the log, then the JSON one for $result (cmd /c: its redirection)
+        RunToLog(QuoteArgument(folder + L"\\dist\\" + tool) + L" scan " + QuoteArgument(Utf8ToUtf16(file)), work, tool);
+        RunToLog(L"cmd /c \"" + QuoteArgument(folder + L"\\dist\\" + tool) + L" scan " + QuoteArgument(Utf8ToUtf16(file)) + L" -json > " +
+                 QuoteArgument(json) + L"\"", work, tool);
+        json_t* root = ReadJson(Utf16ToUtf8(json));
+        size_t entries = root ? json_array_size(json_object_get(root, "vm_entries")) : 0;
+        if(root)
+            json_decref(root);
+        SetResult("$result", entries);
+        return root != nullptr;
+    }
+
+    // vmpeel.devirt [address[, rva ...]] [engine:<e>]: vmpfuse.py devirt on the module read from memory; the
+    // report (devirt.json) and the engines' outputs in %TEMP%\Fathom\vmpeel\<module>_<base>\devirt
+    bool CbVmpeelDevirt(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = VmpeelDir();
+        if(folder.empty())
+            return false;
+        std::wstring vms, engine;
+        for(int i = 2; i < argc; i++)
+        {
+            if(_strnicmp(argv[i], "engine:", 7) == 0)
+            {
+                engine = Utf8ToUtf16(argv[i] + 7);
+                continue;
+            }
+            duint rva = 0;
+            if(!EvalArgument(argv[i], rva))
+                return false;
+            wchar_t text[32];
+            swprintf_s(text, L" %llx", (unsigned long long)rva);
+            vms += text;
+        }
+        std::string file, name;
+        duint base = 0;
+        WORD machine = 0;
+        if(!DumpModule(address, L"vmpeel", file, base, name, machine))
+            return false;
+        const auto work = Utf8ToUtf16(file.substr(0, file.find_last_of('\\')));
+        const std::wstring out = work + L"\\devirt", json = out + L"\\devirt.json";
+        CreateDirectoryW(out.c_str(), nullptr);
+        DeleteFileW(json.c_str());
+        std::wstring arguments = L"devirt " + QuoteArgument(Utf8ToUtf16(file)) + L" --out " + QuoteArgument(out) + L" --json " + QuoteArgument(json);
+        if(!vms.empty())
+            arguments += L" --vms" + vms;
+        if(!engine.empty())
+            arguments += L" --engine " + engine;
+        _plugin_logprintf(LOG_PREFIX "vmpeel: devirtualizing %s (%s, image read from memory: %s)\n", name.c_str(), Hex(base).c_str(), file.c_str());
+        RunVmpeel(folder, arguments, work);
+        json_t* root = ReadJson(Utf16ToUtf8(json));
+        if(!root)
+        {
+            _plugin_logputs(LOG_PREFIX "vmpeel gave no report (are its Python packages installed? vmpeel.setup)");
+            SetResult("$result", 0);
+            return false;
+        }
+        size_t done = 0, index;
+        json_t* vm;
+        json_array_foreach(json_object_get(root, "vms"), index, vm)
+            if(json_is_true(json_object_get(vm, "ok")))
+                done++;
+        const size_t total = json_array_size(json_object_get(root, "vms"));
+        json_decref(root);
+        _plugin_logprintf(LOG_PREFIX "vmpeel: %zu of %zu VMs devirtualized, report %s\n", done, total, Utf16ToUtf8(json).c_str());
+        SetResult("$result", done);
+        return true;
+    }
+
+    // vmpeel.identify [address]: peel identify on the module's file
+    bool CbVmpeelIdentify(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = VmpeelDir();
+        std::string path, name;
+        if(folder.empty() || !ModuleFile(address, path, name))
+            return false;
+        const std::wstring work = Utf8ToUtf16(TempDir(L"vmpeel"));
+        const std::wstring json = work + L"\\identify_" + std::to_wstring(GetCurrentProcessId()) + L".json";
+        DeleteFileW(json.c_str());
+        _plugin_logprintf(LOG_PREFIX "vmpeel: identifying %s (%s)\n", name.c_str(), path.c_str());
+        auto python = VmpeelPython(folder);
+        if(python.empty())
+        {
+            _plugin_logputs(LOG_PREFIX "vmpeel: Python not found on the PATH (python.exe or py.exe)");
+            return false;
+        }
+        RunToLog(L"cmd /c \"" + QuoteArgument(python) + L" -X utf8 " + QuoteArgument(folder + L"\\vmpfuse.py") + L" peel identify " +
+                 QuoteArgument(Utf8ToUtf16(path)) + L" --json > " + QuoteArgument(json) + L"\"", work, L"vmpeel");
+        json_t* root = ReadJson(Utf16ToUtf8(json));
+        DeleteFileW(json.c_str());
+        if(!root)
+        {
+            _plugin_logputs(LOG_PREFIX "vmpeel gave no result (are its Python packages installed? vmpeel.setup)");
+            SetResult("$result", 0);
+            return false;
+        }
+        // the format, then each finding with its confidence and evidence
+        const char* format = json_string_value(json_object_get(root, "format"));
+        const char* compiler = json_string_value(json_object_get(json_array_get(json_object_get(root, "compiler"), 0), "name"));
+        _plugin_logprintf("format: %s%s%s\n", format ? format : "?", compiler ? ", " : "", compiler ? compiler : "");
+        size_t index;
+        json_t* finding;
+        json_t* findings = json_object_get(root, "findings");
+        json_array_foreach(findings, index, finding)
+        {
+            const char* kind = json_string_value(json_object_get(finding, "kind"));
+            const char* what = json_string_value(json_object_get(finding, "name"));
+            _plugin_logprintf("%-12s %s (%lld%%)\n", kind ? kind : "?", what ? what : "?",
+                              (long long)json_integer_value(json_object_get(finding, "confidence")));
+            size_t i;
+            json_t* evidence;
+            json_array_foreach(json_object_get(finding, "evidence"), i, evidence)
+                if(json_is_string(evidence))
+                    _plugin_logprintf("             - %s\n", json_string_value(evidence));
+        }
+        const size_t count = json_array_size(findings);
+        if(!count)
+            _plugin_logputs("no packer, protector or obfuscator found");
+        json_decref(root);
+        SetResult("$result", count);
+        return true;
+    }
+
+    // vmpeel.peel [address]: peel auto on the module's file, the layers in %TEMP%\Fathom\vmpeel\<module>_peel
+    bool CbVmpeelPeel(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = VmpeelDir();
+        std::string path, name;
+        if(folder.empty() || !ModuleFile(address, path, name))
+            return false;
+        const std::wstring out = Utf8ToUtf16(TempDir(L"vmpeel")) + L"\\" + Utf8ToUtf16(name) + L"_peel";
+        CreateDirectoryW(out.c_str(), nullptr);
+        const std::wstring context = out + L"\\context.json";
+        DeleteFileW(context.c_str());
+        _plugin_logprintf(LOG_PREFIX "vmpeel: peeling %s (%s) into %s\n", name.c_str(), path.c_str(), Utf16ToUtf8(out).c_str());
+        RunVmpeel(folder, L"peel auto " + QuoteArgument(Utf8ToUtf16(path)) + L" --out " + QuoteArgument(out), out);
+        json_t* root = ReadJson(Utf16ToUtf8(context));
+        if(!root)
+        {
+            _plugin_logputs(LOG_PREFIX "vmpeel gave no context.json (are its Python packages installed? vmpeel.setup)");
+            SetResult("$result", 0);
+            return false;
+        }
+        // context.json: a step per file looked into, the module's file first; each other file came out of a
+        // layer taken off (an unpacked image, an extracted assembly...)
+        const size_t steps = json_array_size(root);
+        const size_t layers = steps ? steps - 1 : 0;
+        json_decref(root);
+        _plugin_logprintf(LOG_PREFIX "vmpeel: %zu layer(s) taken off, %s\n", layers, Utf16ToUtf8(context).c_str());
+        SetResult("$result", layers);
+        return true;
+    }
+
+    bool CbVmpeelSetup(int, char* [])
+    {
+        auto folder = VmpeelDir();
+        auto python = folder.empty() ? std::wstring() : VmpeelPython(folder);
+        if(folder.empty() || python.empty())
+        {
+            _plugin_logputs(LOG_PREFIX "vmpeel.setup needs Python on the PATH and the vmpeel\\ folder");
+            return false;
+        }
+        // --user outside a virtual environment (vmpeel\.venv or an activated one), as analysis.setup does
+        const bool venv = GetEnvironmentVariableW(L"VIRTUAL_ENV", nullptr, 0) != 0 || python.find(L"\\.venv\\") != std::wstring::npos;
+        std::wstring commandLine = QuoteArgument(python) + L" -m pip install " + (venv ? L"" : L"--user ") + L"-r " + QuoteArgument(folder + L"\\requirements.txt");
+        return RunToLog(commandLine, folder, L"pip");
+    }
+
     // -------------------------------------------------------------------------------------- remill ---
     // remill.lift [address[, size]]: the function at address (x64dbg's analysis gives its end, else size
     // bytes, default 0x400) read from memory and lifted to LLVM IR by remill (remill\remill-lift-17.exe and
@@ -701,6 +960,11 @@ void ToolsRegister(int pluginHandle)
 {
     _plugin_registercommand(pluginHandle, "novmp", CbNoVmp, true);
     _plugin_registercommand(pluginHandle, "binja", CbBinja, true);
+    _plugin_registercommand(pluginHandle, "vmpeel.scan", CbVmpeelScan, true);
+    _plugin_registercommand(pluginHandle, "vmpeel.devirt", CbVmpeelDevirt, true);
+    _plugin_registercommand(pluginHandle, "vmpeel.identify", CbVmpeelIdentify, true);
+    _plugin_registercommand(pluginHandle, "vmpeel.peel", CbVmpeelPeel, true);
+    _plugin_registercommand(pluginHandle, "vmpeel.setup", CbVmpeelSetup, false);
     _plugin_registercommand(pluginHandle, "remill.lift", CbRemillLift, true);
     _plugin_registercommand(pluginHandle, "revng.decompile", CbRevngDecompile, true);
     _plugin_registercommand(pluginHandle, "angr.symbolic", CbAngrSymbolic, true);

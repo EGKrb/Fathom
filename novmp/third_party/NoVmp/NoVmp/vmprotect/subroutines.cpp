@@ -81,9 +81,13 @@ namespace vmp
 
 		// Trace all changes to RSP and VSP
 		//
+		// vmp-fusion: as extended registers, the way the reads and writes below are keyed (on x86, EBP / ESP
+		// extend to RBP / RSP: keyed by their own names, the writes to VSP were not seen and LEA VSP, [VSP + 4] was
+		// dropped as dead code)
+		const x86_reg nsp = vtil::amd64::registers.extend( vmp::REG_NSP );
 		std::map<x86_reg, bool> traced = {};
-		traced[ vmp::REG_NSP ] = true;
-		traced[ vstate->reg_vsp ] = true;
+		traced[ nsp ] = true;
+		traced[ vtil::amd64::registers.extend( vstate->reg_vsp ) ] = true;
 
 		// If JA is present, always take the branch
 		//
@@ -181,7 +185,7 @@ namespace vmp
 			for ( uint16_t _r : ins.regs_read )
 			{
 				x86_reg r = vtil::amd64::registers.extend( _r );
-				if ( r == X86_REG_EFLAGS || r == vmp::REG_NSP ) continue;
+				if ( r == X86_REG_EFLAGS || r == nsp ) continue;
 				// CPUID:RCX exception
 				if ( ins.id == X86_INS_CPUID && r == vmp::REG_NCX ) continue;
 				reads[ r ] = true;
@@ -190,7 +194,7 @@ namespace vmp
 			for ( uint16_t _r : ins.regs_write )
 			{
 				x86_reg r = vtil::amd64::registers.extend( _r );
-				if ( r == X86_REG_EFLAGS || r == vmp::REG_NSP ) continue;
+				if ( r == X86_REG_EFLAGS || r == nsp ) continue;
 				writes[ r ] = true;
 			}
 
@@ -244,6 +248,25 @@ namespace vmp
 				ins.operands[ 0 ].mem.index == X86_REG_INVALID &&
 				ins.operands[ 0 ].mem.scale == 1;
 		} );
+		if ( i_enc_end == -1 )
+		{
+			// vmp-fusion: the key updated in place, as VMProtect 3.0.9 x86 does: XOR r, key (decryption) then
+			// XOR key, r (the new key); the key is the register of the second XOR's destination
+			for ( int i = 0; i < ( int ) is.stream.size() && i_enc_end == -1; i++ )
+			{
+				if ( !is[ i ].is( X86_INS_XOR, { X86_OP_REG, X86_OP_REG } ) ) continue;
+				x86_reg value = is[ i ].operands[ 0 ].reg, key = is[ i ].operands[ 1 ].reg;
+				int j = is.next( X86_INS_XOR, { X86_OP_REG, X86_OP_REG }, [ & ] ( const vtil::amd64::instruction& ins )
+				{
+					return ins.operands[ 0 ].reg == key && ins.operands[ 1 ].reg == value;
+				}, i + 1 );
+				if ( j != -1 )
+				{
+					state->reg_vrk = key;
+					return;
+				}
+			}
+		}
 		fassert( i_enc_end != -1 );
 		int i_pop = is.next( X86_INS_POP, { X86_OP_REG }, i_enc_end );
 		fassert( i_pop != -1 );
@@ -397,6 +420,37 @@ namespace vmp
 				   ( value >= preferred_base && value < preferred_base + image_size );
 		};
 
+		// vmp-fusion: the delta form of the x86 reloc load. VMProtect also loads the relocation delta as
+		// "mov r32, 0" whose immediate carries a base relocation (the loader adds the delta to it): the 3.0.9
+		// devirtualizeme32 sample does, and the image-address rule alone took the run of pushes past it into
+		// the first handler ("12 context slots, expected 10"). The immediate (the last 4 bytes of the
+		// instruction) covered by a HIGHLOW fixup identifies it as surely as an image address does.
+		auto has_base_reloc = [ & ] ( uint32_t rva )
+		{
+			auto& dir = vstate->img->get_nt_headers()->optional_header.data_directories.basereloc_directory;
+			if ( !dir.present() ) return false;
+			const uint8_t* p = vstate->img->rva_to_ptr<uint8_t>( dir.rva );
+			if ( !p ) return false;
+			for ( uint32_t off = 0; off + 8 <= dir.size; )
+			{
+				uint32_t page = *( const uint32_t* ) ( p + off ), block = *( const uint32_t* ) ( p + off + 4 );
+				if ( block < 8 ) break;
+				if ( rva >= page && rva < page + 0x1000 )
+					for ( uint32_t k = 8; k + 2 <= block; k += 2 )
+					{
+						uint16_t e = *( const uint16_t* ) ( p + off + k );
+						if ( ( e >> 12 ) && page + ( e & 0xFFF ) == rva ) return true;
+					}
+				off += block;
+			}
+			return false;
+		};
+		auto is_x86_reloc_imm = [ & ] ( const vtil::amd64::instruction& ins )
+		{
+			return is_image_address( ( uint64_t ) ins.operands[ 1 ].imm ) ||
+				   has_base_reloc( uint32_t( ins.address + ins.bytes.size() - 4 ) );
+		};
+
 		int i_reloc = -1;
 		for ( int i = 0; i < ( int ) is.stream.size(); i++ )
 		{
@@ -407,9 +461,9 @@ namespace vmp
 			if ( is[ i ].is( vmp::INS_PUSHF, {} ) )
 				stack.push_back( vtil::REG_FLAGS );
 
-			// End of pushed registers: the relocation delta load (on x86, an immediate inside the image)
-			if ( vmp::is_reloc_load( is[ i ] ) &&
-				 ( !vmp::native_x86 || is_image_address( ( uint64_t ) is[ i ].operands[ 1 ].imm ) ) )
+			// End of pushed registers: the relocation delta load (on x86, an immediate inside the image or
+			// carrying a base relocation)
+			if ( vmp::is_reloc_load( is[ i ] ) && ( !vmp::native_x86 || is_x86_reloc_imm( is[ i ] ) ) )
 			{
 				reg_reloc_delta = is[ i ].operands[ 0 ].reg;
 				i_reloc = i;

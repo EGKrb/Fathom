@@ -482,7 +482,9 @@ namespace vtil::math
         //
         constexpr bit_vector& resize( bitcnt_t new_size, bool signed_cast = false )
         {
-            fassert( 0 < new_size && new_size <= arch::bit_count );
+            // vmp-fusion: up to 64 bits, what the vector holds (uint64_t), not the architecture's register size:
+            // on a 32-bit host arch::bit_count is 32, and the x86 VMs' 64-bit results (edx:eax products) are lifted too
+            fassert( 0 < new_size && new_size <= 64 );
 
             if( signed_cast && new_size > bit_count )
             {

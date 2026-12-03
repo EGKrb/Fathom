@@ -127,9 +127,20 @@ namespace vtil::symbolic
 	//
 	std::optional<intptr_t> pointer::operator-( const pointer& o ) const
 	{
-		int64_t delta = xvalues[ 0 ] - o.xvalues[ 0 ];
+		// [vmp-fusion] The x values of a pointer narrower than 64 bits are truncated to its size, so [x-0x14] wraps
+		// around when x is small (x value 0 of a variable is its hash & 63): the deltas are compared modulo the
+		// pointer's size, sign-extended, or two pointers a constant apart would look unrelated depending on the
+		// variables' hashes (random: blocks hash their address and a random epoch), and a 32-bit trace through
+		// memory would fail at random.
+		//
+		bitcnt_t bits = std::max( base->size(), o.base->size() );
+		auto narrow = [ & ] ( uint64_t d ) -> int64_t
+		{
+			return bits >= 64 ? ( int64_t ) d : math::sign_extend( d & math::fill( bits ), bits );
+		};
+		int64_t delta = narrow( xvalues[ 0 ] - o.xvalues[ 0 ] );
 		for ( size_t n = 1; n < xvalues.size(); n++ )
-			if ( ( xvalues[ n ] - o.xvalues[ n ] ) != delta )
+			if ( narrow( xvalues[ n ] - o.xvalues[ n ] ) != delta )
 				return std::nullopt;
 		return ( base - o.base ).get<true>();
 	}
