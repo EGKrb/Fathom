@@ -23,7 +23,7 @@ rev.ng is built with LLVM 16 (rev.ng's fork, with clang and MLIR) and libtcg (QE
 
 ## Building
 
-`revng\build.ps1` (MSYS2, from scoop or `C:\msys64`; git) runs [`build.sh`](build.sh) in MSYS2: the packages (pacman), rev.ng's forks of QEMU, LLVM and nanobind at pinned commits (`patches/qemu.patch` applied), libtcg, LLVM 16, the helpers, a Python environment, rev.ng ([`third_party/revng`](third_party/revng)), then `revng\dist` ([`stage.sh`](stage.sh)). Its work folder is `%USERPROFILE%\revng-build` (`-Work`); `-Steps libtcg,revng,stage` runs some of the steps. The first build takes hours (LLVM with clang and MLIR), about 10 GB.
+`revng\build.ps1` (MSYS2, from scoop or `C:\msys64`; git) runs [`build.sh`](build.sh) in MSYS2: the packages (pacman), rev.ng's forks of QEMU, LLVM and nanobind at pinned commits (`patches/qemu.patch` applied), libtcg, LLVM 16, the helpers, a Python environment, rev.ng ([`third_party/revng`](third_party/revng)), then `revng\dist` ([`stage.sh`](stage.sh)). Its work folder is `%USERPROFILE%\revng-build` (`-Work`); `-Steps libtcg,revng,stage` runs some of the steps. `-PrefixMap C:/Users/<you>=C:/build` makes the compilers rewrite that prefix in what they record (`__FILE__`, debug information), so that a build to distribute does not hold your user folder. The first build takes hours (LLVM with clang and MLIR), about 10 GB.
 
 ## Test
 

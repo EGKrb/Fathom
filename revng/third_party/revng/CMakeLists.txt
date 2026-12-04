@@ -38,7 +38,12 @@ endif()
 include_directories("${CMAKE_SOURCE_DIR}/include")
 include_directories("${CMAKE_BINARY_DIR}/include")
 
-add_definitions("-DINSTALL_PATH=\"${CMAKE_INSTALL_PREFIX}\"")
+# Fathom: a relocatable build (Fathom's revng\dist) finds its resources from its own root only, and does not
+# record the path it was installed to
+option(REVNG_RELOCATABLE "no INSTALL_PATH among the resource roots" OFF)
+if(NOT REVNG_RELOCATABLE)
+  add_definitions("-DINSTALL_PATH=\"${CMAKE_INSTALL_PREFIX}\"")
+endif()
 
 # Uncomment the following line if recursive coroutines make debugging hard
 # add_definitions("-DDISABLE_RECURSIVE_COROUTINES")
@@ -153,6 +158,10 @@ if(WIN32 AND NOT TARGET_CLANG)
   get_filename_component(REVNG_MINGW_ROOT "${REVNG_MINGW_ROOT}" DIRECTORY)
   set(REVNG_TARGET_CLANG_FLAGS "--sysroot=${REVNG_MINGW_ROOT}")
 endif()
+# Fathom: more options for that clang (-ffile-prefix-map for a build to distribute)
+if(REVNG_TARGET_CLANG_EXTRA_FLAGS)
+  list(APPEND REVNG_TARGET_CLANG_FLAGS ${REVNG_TARGET_CLANG_EXTRA_FLAGS})
+endif()
 
 #
 # Component hash
@@ -252,8 +261,11 @@ foreach(ARCH ${REVNG_ARCHITECTURES})
   add_custom_command(
     OUTPUT "${CMAKE_BINARY_DIR}/share/revng/${OUTPUT}"
     DEPENDS "${CMAKE_SOURCE_DIR}/share/revng/early-linked.c"
+    # Fathom: the source given relative to the source tree, so that the module
+    # does not record the builder's path (ModuleID, source_filename)
+    WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
     COMMAND
-      ${TARGET_CLANG} ARGS "${CMAKE_SOURCE_DIR}/share/revng/early-linked.c" -o
+      ${TARGET_CLANG} ARGS "share/revng/early-linked.c" -o
       "${CMAKE_BINARY_DIR}/share/revng/${OUTPUT}" -S -emit-llvm -g
       -DTARGET_${ARCH} -I"${CMAKE_SOURCE_DIR}/share/revng"
       -I"${CMAKE_CURRENT_SOURCE_DIR}/include" ${REVNG_TARGET_CLANG_FLAGS})

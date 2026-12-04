@@ -343,6 +343,12 @@ def run_test(headless: Path, test: TestCase, timeout: int, artifact_root: Path, 
     log_path = artifact_dir / "debug.log"
     stdout_path = artifact_dir / "stdout.txt"
 
+    # Traces recorded by an earlier run: StartTraceRecording appends to an existing file, whose header keeps the
+    # hash of the debuggee of that run (an older build of it: the trace no longer matches the debuggee)
+    if test.runtime_dir.is_dir():
+        for stale in [*test.runtime_dir.glob("*.trace32"), *test.runtime_dir.glob("*.trace64")]:
+            stale.unlink()
+
     if test.driver is not None:
         return run_driver_test(headless, test, timeout, artifact_dir, userdir, log_path, stdout_path, engine, no_console_window)
 

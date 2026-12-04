@@ -4,14 +4,16 @@
 #   stage-revng.sh <dist folder> [<build-revng> <revng-install> <python venv>]
 set -e
 DIST=${1:?dist folder}
-BUILD=${2:-/c/Users/Elio/revng-port/build-revng}
-INSTALL=${3:-/c/Users/Elio/revng-port/revng-install}
-VENV=${4:-/c/Users/Elio/revng-port/pyenvc}
+BUILD=${2:?build folder of rev.ng}
+INSTALL=${3:?install prefix}
+VENV=${4:?Python environment}
 HERE=$(cd "$(dirname "$0")" && pwd)
 PY=python3.14
 SYS=/clang64
 
-rm -rf "$DIST"
+# emptied rather than removed (an editor or a shell may hold the folder open)
+mkdir -p "$DIST"
+find "$DIST" -mindepth 1 -maxdepth 1 -exec rm -rf {} +
 mkdir -p "$DIST/bin" "$DIST/lib" "$DIST/share"
 
 # 1. Python: the interpreter, the standard library (without its tests, IDLE, Tk)
@@ -58,7 +60,8 @@ rm -f "$DIST/lib/$PY/lib-dynload/"_tkinter*.pyd "$DIST/bin/tcl86.dll" "$DIST/bin
 
 find "$DIST" -name __pycache__ -type d -prune -exec rm -rf {} +
 # compiled once here (no SyntaxWarning of old packages at each run, faster start)
-"$DIST/bin/python.exe" -W ignore -m compileall -q -j 0 "$DIST/lib/$PY" > /dev/null || true
+# (paths relative to the folder in the bytecode, not the folder it was staged in)
+PYTHONDONTWRITEBYTECODE=1 "$DIST/bin/python.exe" -W ignore -m compileall -q -f -j 0 -s "$(cygpath -m "$DIST")" -p "" "$(cygpath -m "$DIST/lib/$PY")" > /dev/null || true
 
 # revng.cmd: rev.ng's command line, with bin\ on the PATH (psycopg loads libpq by name)
 cat > "$DIST/revng.cmd" <<'EOF'

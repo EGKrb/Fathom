@@ -44,10 +44,10 @@ Le serveur démarre :
 
 ```python
 import sys
-sys.path.insert(0, r"C:\Users\Elio\Downloads\x64dbg-pybridge\python")
+sys.path.insert(0, r"C:\Tools\Fathom\pybridge\python")
 from x64dbg_bridge import Debugger
 
-X64DBG = r"C:\Users\Elio\AppData\Local\Microsoft\WinGet\Packages\x64dbg.x64dbg_Microsoft.Winget.Source_8wekyb3d8bbwe\release"
+X64DBG = r"C:\Tools\Fathom"
 
 with Debugger.launch(X64DBG) as dbg:          # démarre headless.exe ; gui=True pour x64dbg.exe
     dbg.init(r"C:\Windows\System32\whoami.exe")
@@ -117,7 +117,7 @@ Depuis x64dbg même, la commande `pybridge.emu "crash.dmp"[, port[, thread[, kee
 
 ```powershell
 .\headless\run-headless.ps1 -Template api-log -Target C:\Windows\System32\whoami.exe
-.\headless\run-headless.ps1 -Template trace-export -Target .\programme.exe -X64dbgDir C:\Users\Elio\Downloads\x64dbg-git\bin
+.\headless\run-headless.ps1 -Template trace-export -Target .\programme.exe -X64dbgDir C:\Tools\x64dbg\bin
 ```
 
 Le lanceur remplace `%TARGET%`, `%MODULE%`, `%OUT%` et `%BITS%` dans le modèle, lance `headless.exe -cf` avec un dossier de configuration isolé (les `settingset` du modèle ne modifient pas votre configuration d'x64dbg) et écrit tout dans `out\<modèle>-<date>\` (`script.txt`, `headless.log`, fichiers produits). Un modèle se termine par `log "[template] done"`.

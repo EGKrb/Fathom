@@ -8,6 +8,20 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.12.1] - 2026-12-04
+
+### Fixed
+- **No user path in the release.** The executables, DLLs and symbols of the release no longer hold the path of the
+  builder's user folder: x64dbg / x32dbg, TitanEngine, headless, the emulator hosts, `Fathom.exe` and their PDBs,
+  NoVmp, the MemProcFS / LeechCore / hvmm / LiveCloudKd builds of the HvKdFusion bundle, and rev.ng (libtcg, its helpers'
+  bitcode, `_pipebox.pyd`, the precompiled Python files). They are built from a substituted drive, with `ninja` run
+  in the build trees (`cmake --build` resolves the drive to its real path), the PDBs made anew, and for rev.ng
+  `-ffile-prefix-map` (MSYS2 resolves the drive itself); `revng\build.ps1 -PrefixMap`, the README says how.
+- The examples of `pybridge/README.md` use generic paths; `revng/stage.sh` takes its folders as arguments.
+- `src/tests/run.py` removes the traces an earlier run recorded: `StartTraceRecording` appends to an existing file,
+  whose header keeps the hash of the debuggee that recorded it, so after the test program was rebuilt the trace no
+  longer matched it and `trace_export` (x64) failed its Frinet check.
+
 ## [1.12.0] - 2026-12-03
 
 ### Added

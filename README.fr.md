@@ -4,7 +4,7 @@
 
 <img width="100" src="src/fathom-logo.png" alt="Fathom"/>
 
-[![Licence : GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) [![Plateforme : Windows](https://img.shields.io/badge/Plateforme-Windows%20x86%2Fx64-0078D6.svg)](#) [![Release](https://img.shields.io/badge/release-v1.12.0-success.svg)](https://github.com/EGKrb/Fathom/releases/latest) [![Basé sur x64dbg](https://img.shields.io/badge/bas%C3%A9%20sur-x64dbg-444.svg)](https://github.com/x64dbg/x64dbg)
+[![Licence : GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) [![Plateforme : Windows](https://img.shields.io/badge/Plateforme-Windows%20x86%2Fx64-0078D6.svg)](#) [![Release](https://img.shields.io/badge/release-v1.12.1-success.svg)](https://github.com/EGKrb/Fathom/releases/latest) [![Basé sur x64dbg](https://img.shields.io/badge/bas%C3%A9%20sur-x64dbg-444.svg)](https://github.com/x64dbg/x64dbg)
 
 **Fathom** — une boîte à outils Windows de rétro-ingénierie et de forensic mémoire, de l'instruction isolée à la machine entière. Elle est **construite sur [x64dbg](https://github.com/x64dbg/x64dbg)** (GPL-3.0), le débogueur open source pour Windows (analyse de malwares, rétro-ingénierie d'exécutables sans code source), dont elle reprend la branche `development` officielle, et ajoute :
 
@@ -708,9 +708,20 @@ Par défaut, les plugins utilisent le `pluginsdk` d'un x64dbg installé avec win
 .\plugins\install-plugins.ps1                       # plugins tiers dans bin\x32 et bin\x64
 py src\tests\run.py --arch x64                       # suite de tests (dont trace_export)
 python hvkdfusion\tests\test_servers.py              # tests protocolaires wineye MCP/DAP/gdb
-.\tools\make-release.ps1 -Version 1.12.0              # archives de release dans dist\ (stage aussi release\)
-.\tools\build-installer.ps1 -Version 1.12.0           # dist\Fathom_1.12.0_setup.exe (nécessite NSIS)
+.\tools\make-release.ps1 -Version 1.12.1              # archives de release dans dist\ (stage aussi release\)
+.\tools\build-installer.ps1 -Version 1.12.1           # dist\Fathom_1.12.1_setup.exe (nécessite NSIS)
 ```
+
+**Builds à distribuer.** Les compilateurs et éditeurs de liens enregistrent les chemins du build (`__FILE__`, le
+chemin du PDB dans chaque exécutable, le dossier de travail et les chemins des objets dans les PDB, les fichiers
+temporaires de l'éditeur de liens) : un build fait sous `C:\Users\<vous>` vous nomme dans ses exécutables et ses
+symboles. Les releases de Fathom sont compilées depuis un lecteur substitué (`subst L: %USERPROFILE%`), avec des
+chemins qui ne nomment personne : arbres de build configurés depuis `L:\Fathom` (`cmake -S L:\Fathom -B
+L:\Fathom\build64`), `ninja` lancé dedans (pas `cmake --build`, qui résout le lecteur substitué vers son vrai chemin),
+`TEMP` / `TMP` sous `L:`, et les PDB supprimés d'abord (une édition de liens incrémentale garde les anciens
+enregistrements). NoVmp se compile par `L:\Fathom\novmp\build.ps1`, remill par `L:\Fathom\remill\build.ps1 -Deps
+L:\remill-deps`, rev.ng par `revng\build.ps1 -PrefixMap C:/Users/<vous>=C:/build` depuis son vrai chemin (MSYS2 résout les lecteurs substitués :
+ses compilateurs réécrivent donc le préfixe).
 
 ### Mettre à jour depuis x64dbg officiel
 

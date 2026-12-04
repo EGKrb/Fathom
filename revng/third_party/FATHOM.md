@@ -66,3 +66,12 @@ QEMU's helpers compiled for Windows follow the Windows x64 ABI and MinGW's heade
   `CPUStateUsage.h`: the size of such accesses. `Function.h`: metadata operands (`llvm.experimental.noalias.scope.decl`)
   unknown values.
 - `lib/Lift/VariableManager.cpp`: `memset` with another byte or of a non-integer variable, a constant pointer.
+
+## A build to distribute
+
+- `CMakeLists.txt`: `REVNG_RELOCATABLE` (on in `build.sh`) leaves `INSTALL_PATH` out of the resource roots: the
+  staged `revng\dist` finds its resources from its own root, and does not record the folder it was installed to.
+  The build tree's `lib\` gets libtcg, which the helpers' passes run during the build look for there.
+- `CMakeLists.txt`: `REVNG_TARGET_CLANG_EXTRA_FLAGS` for the clang that compiles the early-linked module
+  (`-ffile-prefix-map`), which it compiles from the source tree with a relative path (the module's `ModuleID` and
+  `source_filename` are its input path).

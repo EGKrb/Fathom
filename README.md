@@ -2,7 +2,7 @@
 
 <img width="100" src="src/fathom-logo.png" alt="Fathom"/>
 
-[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%20x86%2Fx64-0078D6.svg)](#) [![Release](https://img.shields.io/badge/release-v1.12.0-success.svg)](https://github.com/EGKrb/Fathom/releases/latest) [![Based on x64dbg](https://img.shields.io/badge/based%20on-x64dbg-444.svg)](https://github.com/x64dbg/x64dbg)
+[![License: GPL-3.0](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE) [![Platform: Windows](https://img.shields.io/badge/Platform-Windows%20x86%2Fx64-0078D6.svg)](#) [![Release](https://img.shields.io/badge/release-v1.12.1-success.svg)](https://github.com/EGKrb/Fathom/releases/latest) [![Based on x64dbg](https://img.shields.io/badge/based%20on-x64dbg-444.svg)](https://github.com/x64dbg/x64dbg)
 
 **Fathom** — a Windows reverse-engineering and memory-forensics toolkit, from a single instruction to the whole machine. It is **built on [x64dbg](https://github.com/x64dbg/x64dbg)** (GPL-3.0), the open-source Windows debugger (malware analysis, reverse-engineering of executables without source code), tracks its official `development` branch, and adds, for **malware triage, reverse-engineering and CTF**:
 
@@ -747,9 +747,19 @@ By default the plugins use the `pluginsdk` of an x64dbg installed via winget; ot
 .\plugins\install-plugins.ps1                       # third-party plugins into bin\x32 and bin\x64
 py src\tests\run.py --arch x64                       # test suite (including trace_export)
 python hvkdfusion\tests\test_servers.py              # wineye MCP/DAP/gdb protocol tests
-.\tools\make-release.ps1 -Version 1.12.0             # release archives into dist\ (stages release\ too)
-.\tools\build-installer.ps1 -Version 1.12.0          # dist\Fathom_1.12.0_setup.exe (needs NSIS)
+.\tools\make-release.ps1 -Version 1.12.1             # release archives into dist\ (stages release\ too)
+.\tools\build-installer.ps1 -Version 1.12.1          # dist\Fathom_1.12.1_setup.exe (needs NSIS)
 ```
+
+**Builds to distribute.** The compilers and linkers record the paths of the build (`__FILE__`, the PDB's path in each
+executable, the working folder and object paths in the PDBs, the linker's temporary files), so a build made under
+`C:\Users\<you>` names you in its executables and symbols. Fathom's releases are built from a substituted drive
+(`subst L: %USERPROFILE%`) with paths that name no user: the build trees configured from `L:\Fathom`
+(`cmake -S L:\Fathom -B L:\Fathom\build64`), `ninja` run in them (not `cmake --build`, which resolves the
+substituted drive to its real path), `TEMP` / `TMP` under `L:`, and the PDBs deleted first (an incremental link keeps
+the old records). NoVmp is built by `L:\Fathom\novmp\build.ps1`, remill by `L:\Fathom\remill\build.ps1 -Deps
+L:\remill-deps`, rev.ng by `revng\build.ps1 -PrefixMap C:/Users/<you>=C:/build` from its real path (MSYS2 resolves substituted drives, so its
+compilers rewrite the prefix instead).
 
 ### Updating from official x64dbg
 
