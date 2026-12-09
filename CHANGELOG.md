@@ -8,6 +8,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.14.0] - 2026-12-09
+
+### Added
+- **DiE-Helper** ([EGKrb/DiE-Helper](https://github.com/EGKrb/DiE-Helper), the `die-helper` submodule, its build in its
+  own archive `Fathom_<version>_die.zip`, extracted next to `Fathom.exe`: `die\`): Detect It Easy with a packing
+  analysis (verdict, ranked indicators, static OEP finder, unpacking hints). ExtraCmds commands, on the module's file
+  or with `memory` on its image read from memory: `die.scan` (DiE's detections), `die.packing` (the verdict and its
+  scores, the indicators, the OEP candidates translated to the debuggee's addresses and commented there, the
+  unpacking hint), `die.open` (DiE-Helper's window) and `die.update` (DiE's signature database).
+- DiE-Helper's console gets `diec --helper` (the Packing tab's analysis as JSON), committed to EGKrb/DiE-Helper.
+- Test: `extracmds/tests/test_die.py` (DiE-Helper's toy packer, x86 and x64).
+
 ## [1.13.0] - 2026-12-09
 
 ### Added

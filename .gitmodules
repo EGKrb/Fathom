@@ -18,3 +18,7 @@
 [submodule "sextant"]
 	path = sextant
 	url = ../../EGKrb/sextant
+[submodule "die-helper"]
+	path = die-helper
+	url = ../../EGKrb/DiE-Helper
+	branch = helper

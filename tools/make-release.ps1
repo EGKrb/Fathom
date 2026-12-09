@@ -23,7 +23,8 @@ Steps:
      dist\<Name>_<Version>_revng.zip when revng\dist is built (rev.ng, about 340 MB: its own archive, release\revng\)
      and dist\<Name>_<Version>_sextant.zip (Sextant's portable build: its own archive, release\sextant\), from
      sextant\dist\sextant-<version>-portable.zip, downloaded from Sextant's release of the submodule's version if
-     it is not there
+     it is not there, and dist\<Name>_<Version>_die.zip (DiE-Helper: its own archive, release\die\) when
+     die-helper\release\die_win64_qt6 is built (the submodule's build: die.exe, diec.exe, Qt 6, the database)
 
 OllyDumpEx is not redistributable: the archive contains install-plugins.ps1 to download it.
 
@@ -227,7 +228,8 @@ $zip = Join-Path $OutDir "${ArchiveName}_$Version.zip"
 $symbols = Join-Path $OutDir "${ArchiveName}_${Version}_symbols.zip"
 $revngZip = Join-Path $OutDir "${ArchiveName}_${Version}_revng.zip"
 $sextantZip = Join-Path $OutDir "${ArchiveName}_${Version}_sextant.zip"
-Remove-Item -Force $zip, $symbols, $revngZip, $sextantZip, (Join-Path $OutDir 'SHA256SUMS.txt') -ErrorAction SilentlyContinue
+$dieZip = Join-Path $OutDir "${ArchiveName}_${Version}_die.zip"
+Remove-Item -Force $zip, $symbols, $revngZip, $sextantZip, $dieZip, (Join-Path $OutDir 'SHA256SUMS.txt') -ErrorAction SilentlyContinue
 Compress-Archive -CompressionLevel Optimal -Path (Join-Path $package 'release'), (Join-Path $package 'pluginsdk'), (Join-Path $package 'commithash.txt') -DestinationPath $zip
 Compress-Archive -CompressionLevel Optimal -Path (Join-Path $package 'pdb'), (Join-Path $package 'commithash.txt') -DestinationPath $symbols
 $archives = @($zip, $symbols)
@@ -271,6 +273,38 @@ Remove-Item -Recurse -Force $sextantStage
 Compress-Archive -CompressionLevel Optimal -Path (Join-Path $sextantPackage 'release') -DestinationPath $sextantZip
 $archives += $sextantZip
 "sextant: sextant-$sextantVersion-portable.zip"
+
+# DiE-Helper (die.* commands of ExtraCmds): its Windows build (die.exe, diec.exe, Qt 6, DiE's database, the Helper's
+# hints and custom signatures), its own archive, release\die\, extracted over the release; with the licenses of
+# DiE-Helper, of the libraries it is built from (its dep\ submodules) and Qt's LGPL-3.0
+$dieBuild = Join-Path $root 'die-helper\release\die_win64_qt6'
+if (Test-Path (Join-Path $dieBuild 'diec.exe')) {
+    $diePackage = Join-Path $package 'die-archive'
+    $dieTarget = Join-Path $diePackage 'release\die'
+    New-Item -ItemType Directory -Force $dieTarget | Out-Null
+    Copy-Item -Recurse (Join-Path $dieBuild '*') $dieTarget
+    Get-ChildItem $dieTarget -Recurse -Include *.pdb, *.ilk, *.lib, *.exp | Remove-Item -Force
+    Copy-Item (Join-Path $root 'die-helper\README.md') $dieTarget
+    $dieLicenses = Join-Path $dieTarget 'licenses'
+    New-Item -ItemType Directory -Force $dieLicenses | Out-Null
+    Copy-Item (Join-Path $root 'die-helper\LICENSE') (Join-Path $dieLicenses 'DiE-Helper-LICENSE.txt')
+    foreach ($dep in Get-ChildItem -Directory (Join-Path $root 'die-helper\dep')) {
+        $license = Get-ChildItem $dep.FullName -File | Where-Object { $_.Name -match '^(LICENSE|LICENCE|COPYING)' } | Select-Object -First 1
+        if ($license) { Copy-Item $license.FullName (Join-Path $dieLicenses "$($dep.Name)-LICENSE.txt") }
+    }
+    # third-party code inside them: Capstone, and the compression algorithms of XArchive
+    Copy-Item (Join-Path $root 'die-helper\dep\XCapstone\3rdparty\Capstone\src\LICENSE.TXT') (Join-Path $dieLicenses 'Capstone-LICENSE.txt')
+    foreach ($file in Get-ChildItem -Recurse -File (Join-Path $root 'die-helper\dep\XArchive\Algos\licenses')) {
+        Copy-Item $file.FullName (Join-Path $dieLicenses ("XArchive-{0}-{1}" -f $file.Directory.Name, $file.Name))
+    }
+    Copy-Item (Join-Path $root 'tools\LGPL-3.0.txt') (Join-Path $dieLicenses 'Qt-LGPL-3.0.txt')
+    Copy-Item (Join-Path $root 'LICENSE') (Join-Path $dieLicenses 'GPL-3.0.txt')
+    Compress-Archive -CompressionLevel Optimal -Path (Join-Path $diePackage 'release') -DestinationPath $dieZip
+    $archives += $dieZip
+    "die: $dieBuild"
+} else {
+    Write-Warning 'die-helper\release\die_win64_qt6 not built: no DiE-Helper archive'
+}
 
 $sums = ''
 foreach ($file in $archives) {

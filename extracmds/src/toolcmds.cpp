@@ -33,6 +33,12 @@
 //   sextant.names [address]              Sextant's library signatures applied to the module; the functions it
 //                                        names become labels, their prototypes comments; $result = labels set
 //   sextant.setup                        downloads Sextant's pack of library signatures (sextant sigupdate)
+//   die.scan [address][, memory]         DiE-Helper (die\): Detect It Easy's detections for the module's file (or its
+//                                        image read from memory); $result = how many
+//   die.packing [address][, memory]      DiE-Helper's packing analysis: verdict, indicators, OEP candidates (commented
+//                                        in the debuggee), unpacking hint; $result = the packing score (0 - 100)
+//   die.open [address][, memory]         the module in DiE-Helper's window
+//   die.update                           updates DiE's signature database (diec --update)
 #include "toolcmds.h"
 
 #include "common.h"
@@ -896,6 +902,253 @@ namespace
         return ok;
     }
 
+    // ---------------------------------------------------------------------------------- DiE-Helper ---
+    // DiE-Helper (https://github.com/EGKrb/DiE-Helper): Detect It Easy with a Packing analysis (verdict, ranked
+    // indicators, original-entry-point candidates, unpacking hints). die\ in a release (its build: die.exe,
+    // diec.exe, Qt 6, the signature database), ..\die-helper\release\die_win64_qt6 for a development build (the
+    // submodule, after its build). Static: it reads files, never runs them. The commands work on the module's file,
+    // or with "memory" on the module image read from memory (what the debuggee holds now: unpacked, decrypted...).
+    std::wstring DieDir()
+    {
+        auto folder = FindFolder({ L"die", L"..\\die-helper\\release\\die_win64_qt6" }, L"diec.exe");
+        if(folder.empty())
+            _plugin_logputs(LOG_PREFIX "DiE-Helper not found: extract Fathom_<version>_die.zip into the release folder (die\\diec.exe)");
+        return folder;
+    }
+
+    struct DieTarget
+    {
+        std::string file;           // what DiE reads: the module's file, or its image read from memory
+        std::string name;
+        duint base = 0;             // where the module is loaded
+        duint fileBase = 0;         // the image base in that file (DiE's addresses)
+        bool memory = false;
+
+        duint ToDebuggee(duint address) const { return address - fileBase + base; }
+    };
+
+    // [address][, memory]
+    bool DieTargetOf(int argc, char* argv[], DieTarget & t)
+    {
+        int index = 1;
+        if(argc > 1 && _stricmp(argv[argc - 1], "memory") == 0)
+        {
+            t.memory = true;
+            argc--;
+        }
+        duint address = 0;
+        if(!TargetAddress(argc, argv, index, address))
+            return false;
+        if(t.memory)
+        {
+            WORD machine = 0;
+            if(!DumpModule(address, L"die", t.file, t.base, t.name, machine))
+                return false;
+        }
+        else
+        {
+            if(!ModuleFile(address, t.file, t.name))
+                return false;
+            bool ok = false;
+            t.base = DbgEval(("mod.base(" + Hex(address) + ")").c_str(), &ok);
+        }
+        if(!FileImageBase(t.file, t.fileBase))
+            t.fileBase = t.base;    // not a PE: no address to translate
+        return true;
+    }
+
+    // diec.exe <arguments> <file>, its JSON output read back
+    json_t* RunDiec(const std::wstring & folder, const std::wstring & arguments, const DieTarget & t)
+    {
+        const std::wstring json = Utf8ToUtf16(TempDir(L"die")) + L"\\diec_" + std::to_wstring(GetCurrentProcessId()) + L".json";
+        DeleteFileW(json.c_str());
+        RunToLog(L"cmd /c \"" + QuoteArgument(folder + L"\\diec.exe") + L" " + arguments + L" " + QuoteArgument(Utf8ToUtf16(t.file)) + L" > " +
+                 QuoteArgument(json) + L"\"", folder, L"diec");
+        json_t* root = ReadJson(Utf16ToUtf8(json));
+        DeleteFileW(json.c_str());
+        if(!root)
+            _plugin_logputs(LOG_PREFIX "DiE gave no result");
+        return root;
+    }
+
+    // every detection of diec's JSON ("detects", then "values" for each file part, nested for files inside files)
+    void DieDetections(json_t* node, std::vector<std::string> & out)
+    {
+        const char* text = json_string_value(json_object_get(node, "string"));
+        if(text)
+            out.push_back(text);
+        for(const char* key : { "detects", "values" })
+        {
+            size_t index;
+            json_t* child;
+            json_array_foreach(json_object_get(node, key), index, child)
+                DieDetections(child, out);
+        }
+    }
+
+    const char* DieWhere(const DieTarget & t)
+    {
+        return t.memory ? "image read from memory" : "file";
+    }
+
+    // die.scan [address][, memory]: DiE's detections (compiler, linker, packer, protector...) for the module;
+    // $result = how many
+    bool CbDieScan(int argc, char* argv[])
+    {
+        DieTarget t;
+        auto folder = DieDir();
+        if(folder.empty() || !DieTargetOf(argc, argv, t))
+            return false;
+        _plugin_logprintf(LOG_PREFIX "die: scanning %s (%s: %s)\n", t.name.c_str(), DieWhere(t), t.file.c_str());
+        json_t* root = RunDiec(folder, L"-j", t);
+        if(!root)
+        {
+            SetResult("$result", 0);
+            return false;
+        }
+        std::vector<std::string> detections;
+        DieDetections(root, detections);
+        json_decref(root);
+        for(auto & d : detections)
+            _plugin_logprintf("  %s\n", d.c_str());
+        if(detections.empty())
+            _plugin_logputs("  nothing detected");
+        SetResult("$result", detections.size());
+        return true;
+    }
+
+    // die.packing [address][, memory]: DiE-Helper's analysis of the module: the verdict and its scores, the ranked
+    // indicators, the original-entry-point candidates of its static OEP finder (translated to the debuggee's
+    // addresses, and commented there) and the unpacking hint for the packer found; $result = the packing score
+    // (0 - 100)
+    bool CbDiePacking(int argc, char* argv[])
+    {
+        DieTarget t;
+        auto folder = DieDir();
+        if(folder.empty() || !DieTargetOf(argc, argv, t))
+            return false;
+        _plugin_logprintf(LOG_PREFIX "die: packing analysis of %s (%s: %s)\n", t.name.c_str(), DieWhere(t), t.file.c_str());
+        json_t* root = RunDiec(folder, L"--helper", t);
+        if(!root)
+        {
+            SetResult("$result", 0);
+            return false;
+        }
+        json_t* verdict = json_object_get(root, "verdict");
+        const char* summary = json_string_value(json_object_get(verdict, "summary"));
+        const long long packing = json_integer_value(json_object_get(verdict, "packingScore"));
+        const long long obfuscation = json_integer_value(json_object_get(verdict, "obfuscationScore"));
+        _plugin_logprintf("verdict: %s (packing %lld/100, obfuscation and anti-analysis %lld/100)\n", summary ? summary : "?", packing,
+                          obfuscation);
+        size_t index;
+        json_t* item;
+        json_array_foreach(json_object_get(root, "detections"), index, item)
+        {
+            const char* title = json_string_value(json_object_get(item, "title"));
+            if(title)
+                _plugin_logprintf("  detection: %s\n", title);
+        }
+        // the indicators, strongest first (the neutral facts left out); an address is translated to the debuggee's
+        size_t shown = 0;
+        json_array_foreach(json_object_get(root, "indicators"), index, item)
+        {
+            const char* category = json_string_value(json_object_get(item, "category"));
+            if(!category || _stricmp(category, "Info") == 0 || shown >= 12)
+                continue;
+            shown++;
+            const char* title = json_string_value(json_object_get(item, "title"));
+            const char* details = json_string_value(json_object_get(item, "details"));
+            const char* address = json_string_value(json_object_get(item, "address"));
+            std::string where;
+            if(address)
+                where = " at " + Hex(t.ToDebuggee((duint)strtoull(address, nullptr, 16)));
+            _plugin_logprintf("  [%s, %s] %s%s: %s\n", category, json_string_value(json_object_get(item, "severity")),
+                              title ? title : "?", where.c_str(), details ? details : "");
+        }
+        // the tables: OEP candidates, unpacking hint
+        size_t candidates = 0;
+        json_array_foreach(json_object_get(root, "extras"), index, item)
+        {
+            const char* title = json_string_value(json_object_get(item, "title"));
+            json_t* rows = json_object_get(item, "rows");
+            if(!title)
+                continue;
+            size_t r;
+            json_t* row;
+            if(strcmp(title, "OEP candidates") == 0)
+            {
+                json_array_foreach(rows, r, row)
+                {
+                    const char* va = json_string_value(json_array_get(row, 0));
+                    const char* rule = json_string_value(json_array_get(row, 3));
+                    const char* confidence = json_string_value(json_array_get(row, 4));
+                    const char* details = json_string_value(json_array_get(row, 5));
+                    if(!va)
+                        continue;
+                    const duint at = t.ToDebuggee((duint)strtoull(va, nullptr, 16));
+                    const int percent = confidence ? atoi(confidence) : 0;
+                    _plugin_logprintf("  OEP candidate %s (%s in the file): %s, %d%%%s%s\n", Hex(at).c_str(), va, rule ? rule : "?", percent,
+                                      details && *details ? ", " : "", details ? details : "");
+                    if(percent >= 50)
+                    {
+                        char comment[MAX_COMMENT_SIZE];
+                        sprintf_s(comment, "DiE: OEP candidate (%s, %d%%)", rule ? rule : "?", percent);
+                        DbgSetCommentAt(at, comment);
+                    }
+                    candidates++;
+                }
+            }
+            else if(strcmp(title, "Unpacking hint") == 0)
+            {
+                _plugin_logputs("how to unpack:");
+                json_array_foreach(rows, r, row)
+                {
+                    const char* field = json_string_value(json_array_get(row, 0));
+                    const char* value = json_string_value(json_array_get(row, 1));
+                    if(field && value && *value)
+                        _plugin_logprintf("  %s: %s\n", field, value);
+                }
+            }
+        }
+        json_decref(root);
+        if(candidates)
+            GuiUpdateAllViews();
+        _plugin_logprintf(LOG_PREFIX "die: %s: packing %lld/100, %zu OEP candidate(s)\n", t.name.c_str(), packing, candidates);
+        SetResult("$result", (duint)packing);
+        return true;
+    }
+
+    // die.open [address][, memory]: the module (its file, or its image read from memory) in DiE-Helper's window
+    bool CbDieOpen(int argc, char* argv[])
+    {
+        DieTarget t;
+        auto folder = DieDir();
+        if(folder.empty() || !DieTargetOf(argc, argv, t))
+            return false;
+        std::wstring commandLine = QuoteArgument(folder + L"\\die.exe") + L" " + QuoteArgument(Utf8ToUtf16(t.file));
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = {};
+        if(!CreateProcessW(nullptr, &commandLine[0], nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &si, &pi))
+        {
+            _plugin_logprintf(LOG_PREFIX "cannot start DiE-Helper (error %u)\n", GetLastError());
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        _plugin_logprintf(LOG_PREFIX "die: %s opened in DiE-Helper (%s: %s)\n", t.name.c_str(), DieWhere(t), t.file.c_str());
+        SetResult("$result", pi.dwProcessId);
+        return true;
+    }
+
+    // die.update: DiE's signature database updated (diec --update)
+    bool CbDieUpdate(int, char* [])
+    {
+        auto folder = DieDir();
+        if(folder.empty())
+            return false;
+        return RunToLog(QuoteArgument(folder + L"\\diec.exe") + L" --update", folder, L"diec");
+    }
+
     // -------------------------------------------------------------------------------------- remill ---
     // remill.lift [address[, size]]: the function at address (x64dbg's analysis gives its end, else size
     // bytes, default 0x400) read from memory and lifted to LLVM IR by remill (remill\remill-lift-17.exe and
@@ -1212,6 +1465,10 @@ void ToolsRegister(int pluginHandle)
     _plugin_registercommand(pluginHandle, "sextant.refine", CbSextantRefine, true);
     _plugin_registercommand(pluginHandle, "sextant.names", CbSextantNames, true);
     _plugin_registercommand(pluginHandle, "sextant.setup", CbSextantSetup, false);
+    _plugin_registercommand(pluginHandle, "die.scan", CbDieScan, true);
+    _plugin_registercommand(pluginHandle, "die.packing", CbDiePacking, true);
+    _plugin_registercommand(pluginHandle, "die.open", CbDieOpen, true);
+    _plugin_registercommand(pluginHandle, "die.update", CbDieUpdate, false);
     _plugin_registercommand(pluginHandle, "remill.lift", CbRemillLift, true);
     _plugin_registercommand(pluginHandle, "revng.decompile", CbRevngDecompile, true);
     _plugin_registercommand(pluginHandle, "angr.symbolic", CbAngrSymbolic, true);
