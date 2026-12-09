@@ -26,6 +26,13 @@
 //                                        file; $result = what it found
 //   vmpeel.peel [address]                every layer taken off the module's file; $result = the layers
 //   vmpeel.setup                         installs vmpeel's Python packages (pip install -r vmpeel\requirements.txt)
+//   sextant.open [address]               Sextant (sextant\): the module's file in Sextant's window at address
+//   sextant.decompile [address]          Sextant's C of the function (calls' results inlined, the project's types)
+//   sextant.refine [address]             the structures and arrays of the function's pointers recovered, given to
+//                                        every function they go through (in the project), then its C
+//   sextant.names [address]              Sextant's library signatures applied to the module; the functions it
+//                                        names become labels, their prototypes comments; $result = labels set
+//   sextant.setup                        downloads Sextant's pack of library signatures (sextant sigupdate)
 #include "toolcmds.h"
 
 #include "common.h"
@@ -33,6 +40,7 @@
 #include "jansson/jansson.h"
 
 #include <fstream>
+#include <functional>
 #include <sstream>
 #include <vector>
 
@@ -654,6 +662,240 @@ namespace
         return RunToLog(commandLine, folder, L"pip");
     }
 
+    // ------------------------------------------------------------------------------------- Sextant ---
+    // Sextant (https://github.com/EGKrb/sextant): sextant\ in a release (its portable build: sextant.exe,
+    // sextant-gui.exe), ..\sextant\dist\pyinstaller\Sextant for a development build (the submodule, after its
+    // packaging\make_setup.ps1). It works on the module's file; its project (names, types, prototypes, the
+    // structures it recovers) is kept in x64dbg's db\sextant\, one per module file.
+    std::wstring SextantDir()
+    {
+        auto folder = FindFolder({ L"sextant", L"..\\sextant\\dist\\pyinstaller\\Sextant" }, L"sextant.exe");
+        if(folder.empty())
+            _plugin_logputs(LOG_PREFIX "Sextant not found: extract Fathom_<version>_sextant.zip into the release folder "
+                            "(sextant\\sextant.exe)");
+        return folder;
+    }
+
+    // The module's file, its image base in the file, and the project Sextant keeps for it
+    struct SextantModule
+    {
+        std::string path;           // the module's file
+        std::string name;
+        duint base = 0;             // where it is loaded
+        duint fileBase = 0;         // its image base in the file (Sextant's addresses)
+        std::wstring project;       // <x64dbg>\db\sextant\<name>_<hash>.sxdb
+
+        duint ToFile(duint address) const { return address - base + fileBase; }
+        duint ToDebuggee(duint address) const { return address - fileBase + base; }
+    };
+
+    bool FileImageBase(const std::string & path, duint & imageBase)
+    {
+        std::ifstream f(Utf8ToUtf16(path), std::ios::binary);
+        IMAGE_DOS_HEADER dos = {};
+        if(!f.read(reinterpret_cast<char*>(&dos), sizeof(dos)) || dos.e_magic != IMAGE_DOS_SIGNATURE)
+            return false;
+        f.seekg(dos.e_lfanew + 4 + sizeof(IMAGE_FILE_HEADER));
+        WORD magic = 0;
+        if(!f.read(reinterpret_cast<char*>(&magic), sizeof(magic)))
+            return false;
+        if(magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC)
+        {
+            f.seekg(dos.e_lfanew + 4 + sizeof(IMAGE_FILE_HEADER) + offsetof(IMAGE_OPTIONAL_HEADER64, ImageBase));
+            ULONGLONG value = 0;
+            if(!f.read(reinterpret_cast<char*>(&value), sizeof(value)))
+                return false;
+            imageBase = (duint)value;
+            return true;
+        }
+        if(magic == IMAGE_NT_OPTIONAL_HDR32_MAGIC)
+        {
+            f.seekg(dos.e_lfanew + 4 + sizeof(IMAGE_FILE_HEADER) + offsetof(IMAGE_OPTIONAL_HEADER32, ImageBase));
+            DWORD value = 0;
+            if(!f.read(reinterpret_cast<char*>(&value), sizeof(value)))
+                return false;
+            imageBase = value;
+            return true;
+        }
+        return false;
+    }
+
+    bool SextantModuleAt(duint address, SextantModule & m)
+    {
+        if(!ModuleFile(address, m.path, m.name))
+            return false;
+        bool ok = false;
+        m.base = DbgEval(("mod.base(" + Hex(address) + ")").c_str(), &ok);
+        if(!ok || !FileImageBase(m.path, m.fileBase))
+        {
+            _plugin_logprintf(LOG_PREFIX "sextant: %s is not a PE file\n", m.path.c_str());
+            return false;
+        }
+        std::wstring folder = X64dbgRoot() + L"\\db";
+        CreateDirectoryW(folder.c_str(), nullptr);
+        folder += L"\\sextant";
+        CreateDirectoryW(folder.c_str(), nullptr);
+        // one project per file: the name, and a hash of the path (two modules of the same name elsewhere)
+        std::string lower = m.path;
+        for(auto & ch : lower)
+            ch = (char)tolower((unsigned char)ch);
+        char hash[16];
+        sprintf_s(hash, "%08x", (unsigned)(std::hash<std::string>()(lower) & 0xffffffff));
+        m.project = folder + L"\\" + Utf8ToUtf16(m.name) + L"_" + Utf8ToUtf16(hash) + L".sxdb";
+        return true;
+    }
+
+    // sextant.exe <command> <file> [arguments] --db <project>, its output in the log
+    bool RunSextant(const std::wstring & folder, const std::wstring & command, const SextantModule & m, const std::wstring & arguments)
+    {
+        const std::wstring commandLine = QuoteArgument(folder + L"\\sextant.exe") + L" " + command + L" " + QuoteArgument(Utf8ToUtf16(m.path)) +
+                                         (arguments.empty() ? L"" : L" " + arguments) + L" --db " + QuoteArgument(m.project);
+        SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+        const bool ok = RunToLog(commandLine, folder, L"sextant");
+        SetEnvironmentVariableW(L"PYTHONUTF8", nullptr);
+        return ok;
+    }
+
+    // the function that contains address (x64dbg's analysis), else address
+    duint FunctionStart(duint address)
+    {
+        duint start = 0, end = 0;
+        if(DbgFunctionGet(address, &start, &end) && start <= address && end >= address)
+            return start;
+        return address;
+    }
+
+    // sextant.open [address]: the module's file in Sextant's window, at address (its C shown)
+    bool CbSextantOpen(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = SextantDir();
+        SextantModule m;
+        if(folder.empty() || !SextantModuleAt(address, m))
+            return false;
+        std::wstring commandLine = QuoteArgument(folder + L"\\sextant-gui.exe") + L" " + QuoteArgument(Utf8ToUtf16(m.path)) + L" --db " +
+                                   QuoteArgument(m.project) + L" --goto " + Utf8ToUtf16(Hex(m.ToFile(address)));
+        STARTUPINFOW si = { sizeof(si) };
+        PROCESS_INFORMATION pi = {};
+        if(!CreateProcessW(nullptr, &commandLine[0], nullptr, nullptr, FALSE, 0, nullptr, folder.c_str(), &si, &pi))
+        {
+            _plugin_logprintf(LOG_PREFIX "cannot start Sextant (error %u)\n", GetLastError());
+            return false;
+        }
+        CloseHandle(pi.hThread);
+        CloseHandle(pi.hProcess);
+        _plugin_logprintf(LOG_PREFIX "sextant: %s opened at %s (%s in the file), project %s\n", m.name.c_str(), Hex(address).c_str(),
+                          Hex(m.ToFile(address)).c_str(), Utf16ToUtf8(m.project).c_str());
+        SetResult("$result", pi.dwProcessId);
+        return true;
+    }
+
+    // sextant.decompile [address]: Sextant's C of the function that contains address (calls' results inside the
+    // expressions, the project's structures and names)
+    bool CbSextantDecompile(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = SextantDir();
+        SextantModule m;
+        if(folder.empty() || !SextantModuleAt(address, m))
+            return false;
+        const duint start = FunctionStart(address);
+        _plugin_logprintf(LOG_PREFIX "sextant: decompiling %s in %s (%s in the file)\n", Hex(start).c_str(), m.name.c_str(),
+                          Hex(m.ToFile(start)).c_str());
+        const bool ok = RunSextant(folder, L"decompile", m, Utf8ToUtf16(Hex(m.ToFile(start))));
+        SetResult("$result", ok ? 1 : 0);
+        return ok;
+    }
+
+    // sextant.refine [address]: the structures and arrays of the function's pointers recovered (and given to
+    // every function they go through, in the project), then its C
+    bool CbSextantRefine(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = SextantDir();
+        SextantModule m;
+        if(folder.empty() || !SextantModuleAt(address, m))
+            return false;
+        const duint start = FunctionStart(address);
+        _plugin_logprintf(LOG_PREFIX "sextant: recovering the structures of %s in %s\n", Hex(start).c_str(), m.name.c_str());
+        const bool ok = RunSextant(folder, L"refine", m, Utf8ToUtf16(Hex(m.ToFile(start))) + L" --show");
+        SetResult("$result", ok ? 1 : 0);
+        return ok;
+    }
+
+    // sextant.names [address]: Sextant's names for the module that contains address: its library signatures
+    // applied to the project (sigapply --bundled), then each function it names becomes a label where the
+    // debugger has none, its prototype a comment; $result = the labels set
+    bool CbSextantNames(int argc, char* argv[])
+    {
+        duint address = 0;
+        if(!TargetAddress(argc, argv, 1, address))
+            return false;
+        auto folder = SextantDir();
+        SextantModule m;
+        if(folder.empty() || !SextantModuleAt(address, m))
+            return false;
+        _plugin_logprintf(LOG_PREFIX "sextant: library signatures of %s\n", m.name.c_str());
+        RunSextant(folder, L"sigapply", m, L"--bundled");
+        const std::wstring json = Utf8ToUtf16(TempDir(L"sextant")) + L"\\functions_" + std::to_wstring(GetCurrentProcessId()) + L".json";
+        DeleteFileW(json.c_str());
+        const std::wstring commandLine = L"cmd /c \"" + QuoteArgument(folder + L"\\sextant.exe") + L" functions " + QuoteArgument(Utf8ToUtf16(m.path)) +
+                                         L" --json --db " + QuoteArgument(m.project) + L" > " + QuoteArgument(json) + L"\"";
+        SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+        RunToLog(commandLine, folder, L"sextant");
+        SetEnvironmentVariableW(L"PYTHONUTF8", nullptr);
+        json_t* root = ReadJson(Utf16ToUtf8(json));
+        DeleteFileW(json.c_str());
+        if(!root)
+        {
+            _plugin_logputs(LOG_PREFIX "sextant gave no function list");
+            SetResult("$result", 0);
+            return false;
+        }
+        size_t index, labels = 0, comments = 0, named = 0;
+        json_t* function;
+        json_array_foreach(json_object_get(root, "functions"), index, function)
+        {
+            if(!json_is_true(json_object_get(function, "named")))
+                continue;
+            named++;
+            const char* name = json_string_value(json_object_get(function, "name"));
+            const duint at = m.ToDebuggee((duint)json_integer_value(json_object_get(function, "address")));
+            // a label where the debugger has none (one Sextant set earlier counts: the command can be run again)
+            char existing[MAX_LABEL_SIZE] = "";
+            if(name && (DbgGetLabelAt(at, SEG_DEFAULT, existing) ? strcmp(existing, name) == 0 : DbgSetLabelAt(at, name)))
+                labels++;
+            const char* prototype = json_string_value(json_object_get(function, "prototype"));
+            char comment[MAX_COMMENT_SIZE] = "";
+            if(prototype && (DbgGetCommentAt(at, comment) ? strcmp(comment, prototype) == 0 : DbgSetCommentAt(at, prototype)))
+                comments++;
+        }
+        json_decref(root);
+        GuiUpdateAllViews();
+        _plugin_logprintf(LOG_PREFIX "sextant: %zu functions named in %s, %zu labels and %zu prototype comments from Sextant (project %s)\n", named,
+                          m.name.c_str(), labels, comments, Utf16ToUtf8(m.project).c_str());
+        SetResult("$result", labels);
+        return true;
+    }
+
+    // sextant.setup: Sextant's pack of library signatures downloaded (sextant sigupdate)
+    bool CbSextantSetup(int, char* [])
+    {
+        auto folder = SextantDir();
+        if(folder.empty())
+            return false;
+        SetEnvironmentVariableW(L"PYTHONUTF8", L"1");
+        const bool ok = RunToLog(QuoteArgument(folder + L"\\sextant.exe") + L" sigupdate", folder, L"sextant");
+        SetEnvironmentVariableW(L"PYTHONUTF8", nullptr);
+        return ok;
+    }
+
     // -------------------------------------------------------------------------------------- remill ---
     // remill.lift [address[, size]]: the function at address (x64dbg's analysis gives its end, else size
     // bytes, default 0x400) read from memory and lifted to LLVM IR by remill (remill\remill-lift-17.exe and
@@ -965,6 +1207,11 @@ void ToolsRegister(int pluginHandle)
     _plugin_registercommand(pluginHandle, "vmpeel.identify", CbVmpeelIdentify, true);
     _plugin_registercommand(pluginHandle, "vmpeel.peel", CbVmpeelPeel, true);
     _plugin_registercommand(pluginHandle, "vmpeel.setup", CbVmpeelSetup, false);
+    _plugin_registercommand(pluginHandle, "sextant.open", CbSextantOpen, true);
+    _plugin_registercommand(pluginHandle, "sextant.decompile", CbSextantDecompile, true);
+    _plugin_registercommand(pluginHandle, "sextant.refine", CbSextantRefine, true);
+    _plugin_registercommand(pluginHandle, "sextant.names", CbSextantNames, true);
+    _plugin_registercommand(pluginHandle, "sextant.setup", CbSextantSetup, false);
     _plugin_registercommand(pluginHandle, "remill.lift", CbRemillLift, true);
     _plugin_registercommand(pluginHandle, "revng.decompile", CbRevngDecompile, true);
     _plugin_registercommand(pluginHandle, "angr.symbolic", CbAngrSymbolic, true);

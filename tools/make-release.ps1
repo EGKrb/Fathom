@@ -21,6 +21,9 @@ Steps:
   4. adds the Python client, examples, headless templates, HvKdFusion, the emulator, licenses and LISEZMOI.md
   5. writes dist\<Name>_<Version>.zip and dist\<Name>_<Version>_symbols.zip (Name defaults to Fathom), and
      dist\<Name>_<Version>_revng.zip when revng\dist is built (rev.ng, about 340 MB: its own archive, release\revng\)
+     and dist\<Name>_<Version>_sextant.zip (Sextant's portable build: its own archive, release\sextant\), from
+     sextant\dist\sextant-<version>-portable.zip, downloaded from Sextant's release of the submodule's version if
+     it is not there
 
 OllyDumpEx is not redistributable: the archive contains install-plugins.ps1 to download it.
 
@@ -223,7 +226,8 @@ New-Item -ItemType Directory -Force $OutDir | Out-Null
 $zip = Join-Path $OutDir "${ArchiveName}_$Version.zip"
 $symbols = Join-Path $OutDir "${ArchiveName}_${Version}_symbols.zip"
 $revngZip = Join-Path $OutDir "${ArchiveName}_${Version}_revng.zip"
-Remove-Item -Force $zip, $symbols, $revngZip, (Join-Path $OutDir 'SHA256SUMS.txt') -ErrorAction SilentlyContinue
+$sextantZip = Join-Path $OutDir "${ArchiveName}_${Version}_sextant.zip"
+Remove-Item -Force $zip, $symbols, $revngZip, $sextantZip, (Join-Path $OutDir 'SHA256SUMS.txt') -ErrorAction SilentlyContinue
 Compress-Archive -CompressionLevel Optimal -Path (Join-Path $package 'release'), (Join-Path $package 'pluginsdk'), (Join-Path $package 'commithash.txt') -DestinationPath $zip
 Compress-Archive -CompressionLevel Optimal -Path (Join-Path $package 'pdb'), (Join-Path $package 'commithash.txt') -DestinationPath $symbols
 $archives = @($zip, $symbols)
@@ -248,6 +252,25 @@ if (Test-Path (Join-Path $revngDist 'revng.cmd')) {
 } else {
     Write-Warning 'revng\dist not built (revng\build.ps1): no rev.ng archive'
 }
+
+# Sextant (sextant.* commands of ExtraCmds): its portable build (sextant.exe, sextant-gui.exe, its decompiler and
+# signatures, licenses), its own archive, release\sextant\, extracted over the release
+$sextantVersion = (Select-String -Path (Join-Path $root 'sextant\sextant\__init__.py') -Pattern '__version__ = "(.+)"').Matches[0].Groups[1].Value
+$sextantDist = Join-Path $root 'sextant\dist'
+$sextantPortable = Join-Path $sextantDist "sextant-$sextantVersion-portable.zip"
+if (-not (Test-Path $sextantPortable)) {
+    New-Item -ItemType Directory -Force $sextantDist | Out-Null
+    Invoke-Download "https://github.com/EGKrb/sextant/releases/download/v$sextantVersion/sextant-$sextantVersion-portable.zip" $sextantPortable
+}
+$sextantPackage = Join-Path $package 'sextant-archive'
+$sextantStage = Join-Path $package 'sextant-zip'
+Expand-Archive -Force $sextantPortable $sextantStage
+New-Item -ItemType Directory -Force (Join-Path $sextantPackage 'release') | Out-Null
+Move-Item (Join-Path $sextantStage 'Sextant') (Join-Path $sextantPackage 'release\sextant')
+Remove-Item -Recurse -Force $sextantStage
+Compress-Archive -CompressionLevel Optimal -Path (Join-Path $sextantPackage 'release') -DestinationPath $sextantZip
+$archives += $sextantZip
+"sextant: sextant-$sextantVersion-portable.zip"
 
 $sums = ''
 foreach ($file in $archives) {

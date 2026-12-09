@@ -8,6 +8,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.13.0] - 2026-12-09
+
+### Added
+- **Sextant** ([EGKrb/sextant](https://github.com/EGKrb/sextant), the `sextant` submodule, its portable build in its
+  own archive `Fathom_<version>_sextant.zip`, extracted next to `Fathom.exe`: `sextant\`): a disassembler and
+  decompiler (Ghidra's decompiler refined, structures recovered, library signatures) on the module's file next to
+  the debugger. ExtraCmds commands: `sextant.decompile [address]` (its C of the function), `sextant.refine [address]`
+  (the structures and arrays of the function's pointers recovered and given to every function they go through, then
+  its C), `sextant.names [address]` (its library signatures applied to the module: labels where the debugger has no
+  name, prototypes as comments), `sextant.open [address]` (Sextant's window at the address) and `sextant.setup`
+  (its signature pack). Addresses are translated between the loaded module and its file; each module file has its
+  Sextant project in `db\sextant\`. Test: `extracmds/tests/test_sextant.py`.
+
 ## [1.12.1] - 2026-12-04
 
 ### Fixed

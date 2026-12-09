@@ -15,3 +15,6 @@
 [submodule "vmpeel"]
 	path = vmpeel
 	url = ../../EGKrb/vmpeel
+[submodule "sextant"]
+	path = sextant
+	url = ../../EGKrb/sextant
