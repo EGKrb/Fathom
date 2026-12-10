@@ -19,9 +19,8 @@ jobs:
             qt: 6.8.3
           - platform: ubuntu-latest
             qt: 6.8.3
-          # Qt 6.8 links the AGL framework, which the current Xcode SDK no longer ships
-          - platform: macos-latest
-            qt: 6.11.3
+          # macOS is built by cross-macos.yml: its hosted runners are sometimes not
+          # acquired at all (capacity), which must not turn this workflow red
     runs-on: ${{ matrix.platform }}
     steps:
       - name: Checkout

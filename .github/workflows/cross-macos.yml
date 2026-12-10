@@ -1,0 +1,44 @@
+name: Cross (macOS)
+
+# The macOS build of the cross-platform debugger (src/cross), apart from cross.yml:
+# GitHub's macOS arm64 runners are short of capacity, and a job that no runner
+# acquires is cancelled after ~15 minutes without running a single step. Kept as
+# its own workflow so that this does not mark the Windows / Linux builds as failed.
+# Rerun it from the Actions tab (Run workflow) when it was not acquired.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cmake:
+    # Skip building pull requests from the same repository
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: macos-latest
+    # The build takes 2 - 4 minutes; this bounds a hung build, not the wait for a runner
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          fetch-depth: 1
+
+      # Qt 6.8 links the AGL framework, which the current Xcode SDK no longer ships
+      - name: Install Qt
+        uses: jurplel/install-qt-action@48d3ad6db93f3627c8ee7a0454bc6f3744f7e730 # v4.3.1
+        with:
+          cache: true
+          version: 6.11.3
+          modules: qtwebsockets
+
+      - name: Build
+        run: |
+          cd src/cross
+          cmake -B build -G Ninja -DCMAKE_UNITY_BUILD=ON -DELFBUG_BUILD_TESTS=ON
+          cmake --build build
