@@ -1,12 +1,11 @@
 #pragma once
 
 #include <BasicView/HexDump.h>
+#include <QHash>
 #include <memory>
 
 #include "core/DbgAdapter.h"
 
-class QMenu;
-class QAction;
 class QContextMenuEvent;
 class QMouseEvent;
 class QPainter;
@@ -24,34 +23,37 @@ public:
 
 signals:
     void followDisasmRequested(duint addr);
+    void followMemoryMapRequested(duint addr);
 
 public slots:
     void stackDumpAt(duint addr, duint csp);
     void onRegistersUpdated(const REGDUMP & regs);
-    void onProcessStarted();
     void onSessionEnded();
-    void gotoCspSlot();
-    void gotoCbpSlot();
-    void followDisasmSlot();
-    void freezeStackSlot();
-    void realignSlot() const;
-    void modifySlot();
-    void copyPtrColumnSlot() const;
-    void copyCommentsColumnSlot() const;
+    void onSymbolsUpdated();
 
 public:
     void contextMenuEvent(QContextMenuEvent* event) override;
     void mouseDoubleClickEvent(QMouseEvent* event) override;
 
 private:
+    struct SlotComment
+    {
+        bool valid = false;
+        bool isReturnTo = false;
+        QString text;
+    };
+
     void setupColumns();
-    void setupContextMenu();
-    void refreshActionState() const;
+    void onFollowDisasm();
+    void onModify();
+    void onCopyPtrColumn() const;
+    void onCopyCommentsColumn() const;
     bool resolveSlotComment(duint rva, QString & out, bool & isReturnTo) const;
     bool resolveReturnTo(duint returnAddress, duint & fromAddress) const;
 
     std::unique_ptr<QZydis> mDisasm;
     DbgAdapter* mAdapter = nullptr;
+    mutable QHash<duint, SlotComment> mCommentCache;
     duint mCsp = 0;
     duint mCbp = 0;
     bool mStackFrozen = false;
@@ -64,12 +66,4 @@ private:
     QColor mStackSelectedAddressColor;
     QColor mStackSelectedAddressBackgroundColor;
     QColor mStackInactiveTextColor;
-
-    QMenu* mContextMenu = nullptr;
-    QAction* mGotoCspAction = nullptr;
-    QAction* mGotoCbpAction = nullptr;
-    QAction* mFollowDisasmAction = nullptr;
-    QAction* mFreezeAction = nullptr;
-    QAction* mRealignAction = nullptr;
-    QAction* mModifyAction = nullptr;
 };

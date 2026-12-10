@@ -1,84 +1,185 @@
 #include <ElfBug/process/Process.h>
+#include <limits>
 
 namespace ElfBug
 {
-    BreakpointInfo* Process::findSoftwareBreakpoint(const ptr address)
-    {
-        const auto it = mBreakpoints.find(address);
-        return it == mBreakpoints.end() ? nullptr : &it->second.info;
-    }
-
-    bool Process::pokeByte(const ptr address, const uint8 byte)
+    bool Process::pokeByte(const uint64_t address, const uint8_t byte)
     {
         return MemWriteRaw(address, &byte, 1);
     }
 
-    bool Process::SetBreakpoint(const ptr address, const bool singleshot, const SoftwareType type)
+    bool Process::armByteLocked(const uint64_t address, SoftwareBreakpoint & bp, const bool armNow)
     {
-        (void)type;
-        std::unique_lock lock(mBreakpointMutex);
-        return setBreakpointLocked(address, singleshot) != nullptr;
-    }
-
-    SoftwareBreakpoint* Process::setBreakpointLocked(const ptr address, const bool singleshot)
-    {
-        if(mBreakpoints.count(address))
-            return nullptr;
-
-        uint8 savedByte = 0;
+        if(bp.info.armed)
+            return true;
+        uint8_t savedByte = 0;
         if(!MemReadRaw(address, &savedByte, 1))
-            return nullptr;
-
-        if(!pokeByte(address, kInt3))
-            return nullptr;
-
-        SoftwareBreakpoint & bp = mBreakpoints[address];
-        bp.info.address = address;
-        bp.info.singleshot = singleshot;
-        bp.info.armed = true;
-        bp.info.type = BreakpointType::Software;
-        bp.info.savedByte = savedByte;
-        return &bp;
-    }
-
-    bool Process::SetBreakpoint(const ptr address, const BreakpointCallback & cbBreakpoint, const bool singleshot, const SoftwareType type)
-    {
-        (void)type;
-        std::unique_lock lock(mBreakpointMutex);
-        SoftwareBreakpoint* bp = setBreakpointLocked(address, singleshot);
-        if(!bp)
             return false;
-
-        bp->callback = cbBreakpoint;
+        if(armNow)
+        {
+            if(!pokeByte(address, kInt3))
+                return false;
+            bp.info.armed = true;
+        }
+        bp.info.savedByte = savedByte;
         return true;
     }
 
-    bool Process::DeleteBreakpoint(const ptr address)
+    bool Process::SetBreakpoint(const uint64_t address, const bool armNow)
+    {
+        std::unique_lock lock(mBreakpointMutex);
+        return setBreakpointLocked(address, false, armNow) != nullptr;
+    }
+
+    bool Process::SetInternalBreakpoint(const uint64_t address, const bool armNow)
+    {
+        std::unique_lock lock(mBreakpointMutex);
+        return setBreakpointLocked(address, true, armNow) != nullptr;
+    }
+
+    bool Process::ReleaseInternalBreakpoint(const uint64_t address)
     {
         std::unique_lock lock(mBreakpointMutex);
         const auto it = mBreakpoints.find(address);
-        if(it == mBreakpoints.end())
+        if(it == mBreakpoints.end() || it->second.internalRefs == 0)
             return false;
 
-        const BreakpointInfo & info = it->second.info;
-        if(info.armed && !pokeByte(address, info.savedByte))
+        SoftwareBreakpoint & bp = it->second;
+        const bool keepArmed = bp.internalRefs > 1 || (bp.user && bp.info.enabled);
+        if(!keepArmed && bp.info.armed)
+        {
+            if(!pokeByte(address, bp.info.savedByte))
+                return false;
+            bp.info.armed = false;
+        }
+        --bp.internalRefs;
+        if(!bp.user && bp.internalRefs == 0)
+            mBreakpoints.erase(it);
+        return true;
+    }
+
+    bool Process::ForgetInternalBreakpoint(const uint64_t address)
+    {
+        std::unique_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        if(it == mBreakpoints.end() || it->second.internalRefs == 0)
+            return false;
+        --it->second.internalRefs;
+        if(!it->second.user && it->second.internalRefs == 0)
+            mBreakpoints.erase(it);
+        return true;
+    }
+
+    bool Process::SetBreakpointEnabled(const uint64_t address, const bool enabled, const bool armNow)
+    {
+        std::unique_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        if(it == mBreakpoints.end() || !it->second.user)
+            return false;
+
+        SoftwareBreakpoint & bp = it->second;
+        if(enabled)
+        {
+            if(bp.info.enabled)
+                return true;
+            if(!armByteLocked(address, bp, armNow))
+                return false;
+            bp.info.enabled = true;
+            return true;
+        }
+
+        if(!bp.info.enabled)
+            return true;
+
+        if(bp.internalRefs == 0 && bp.info.armed)
+        {
+            if(!pokeByte(address, bp.info.savedByte))
+                return false;
+            bp.info.armed = false;
+        }
+        bp.info.enabled = false;
+        return true;
+    }
+
+    bool Process::ResetBreakpointHitCount(const uint64_t address)
+    {
+        std::unique_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        if(it == mBreakpoints.end() || !it->second.user)
+            return false;
+        it->second.info.hitCount = 0;
+        return true;
+    }
+
+    SoftwareBreakpoint* Process::setBreakpointLocked(const uint64_t address, const bool internal, const bool armNow)
+    {
+        if(const auto it = mBreakpoints.find(address); it != mBreakpoints.end())
+        {
+            SoftwareBreakpoint & bp = it->second;
+            if(internal)
+            {
+                if(!armByteLocked(address, bp, armNow))
+                    return nullptr;
+                ++bp.internalRefs;
+                return &bp;
+            }
+
+            if(bp.user)
+                return nullptr;
+
+            if(!armByteLocked(address, bp, armNow))
+                return nullptr;
+            bp.user = true;
+            bp.info.enabled = true;
+            bp.info.hitCount = 0;
+            return &bp;
+        }
+
+        SoftwareBreakpoint bp;
+        bp.info.address = address;
+        bp.info.type = BreakpointType::Software;
+        bp.info.enabled = !internal;
+        bp.user = !internal;
+        bp.internalRefs = internal ? 1u : 0u;
+        if(!armByteLocked(address, bp, armNow))
+            return nullptr;
+        return &mBreakpoints.emplace(address, bp).first->second;
+    }
+
+    bool Process::DeleteBreakpoint(const uint64_t address)
+    {
+        std::unique_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        if(it == mBreakpoints.end() || !it->second.user)
+            return false;
+
+        SoftwareBreakpoint & bp = it->second;
+        if(bp.internalRefs > 0)
+        {
+            bp.user = false;
+            bp.info.enabled = false;
+            bp.info.hitCount = 0;
+            return true;
+        }
+
+        if(bp.info.armed && !pokeByte(address, bp.info.savedByte))
             return false;
 
         mBreakpoints.erase(it);
         return true;
     }
 
-    bool Process::DisarmBreakpointByte(const ptr address)
+    bool Process::DisarmBreakpointByte(const uint64_t address)
     {
         std::unique_lock lock(mBreakpointMutex);
-        BreakpointInfo* info = findSoftwareBreakpoint(address);
-        if(!info || !info->armed)
+        const auto it = mBreakpoints.find(address);
+        if(it == mBreakpoints.end() || !it->second.info.armed)
             return false;
 
-        if(!pokeByte(address, info->savedByte))
+        if(!pokeByte(address, it->second.info.savedByte))
             return false;
 
-        info->armed = false;
+        it->second.info.armed = false;
         return true;
     }
 
@@ -98,21 +199,16 @@ namespace ElfBug
         return all;
     }
 
-    bool Process::RearmBreakpointByte(const ptr address)
+    bool Process::RearmBreakpointByte(const uint64_t address)
     {
         std::unique_lock lock(mBreakpointMutex);
-        BreakpointInfo* info = findSoftwareBreakpoint(address);
-        if(!info || info->armed)
+        const auto it = mBreakpoints.find(address);
+        if(it == mBreakpoints.end() || it->second.info.armed || !it->second.Active())
             return false;
-
-        if(!pokeByte(address, kInt3))
-            return false;
-
-        info->armed = true;
-        return true;
+        return armByteLocked(address, it->second, true);
     }
 
-    bool Process::ForgetBreakpoint(const ptr address)
+    bool Process::ForgetBreakpoint(const uint64_t address)
     {
         std::unique_lock lock(mBreakpointMutex);
         return mBreakpoints.erase(address) != 0;
@@ -121,19 +217,21 @@ namespace ElfBug
     void Process::ReseatBreakpointsAfterExec()
     {
         std::unique_lock lock(mBreakpointMutex);
-        for(auto & [address, bp] : mBreakpoints)
+        for(auto it = mBreakpoints.begin(); it != mBreakpoints.end();)
         {
+            SoftwareBreakpoint & bp = it->second;
+            bp.internalRefs = 0;
             bp.info.armed = false;
             bp.info.savedByte = 0;
 
-            uint8 savedByte = 0;
-            if(!MemReadRaw(address, &savedByte, 1))
+            if(!bp.user)
+            {
+                it = mBreakpoints.erase(it);
                 continue;
-            if(!pokeByte(address, kInt3))
-                continue;
-
-            bp.info.savedByte = savedByte;
-            bp.info.armed = true;
+            }
+            if(bp.info.enabled && !armByteLocked(it->first, bp, true))
+                bp.info.enabled = false;
+            ++it;
         }
     }
 
@@ -143,55 +241,71 @@ namespace ElfBug
         mBreakpoints.clear();
     }
 
-    bool Process::TakeBreakpointDispatch(const ptr address, BreakpointInfo & info,
-                                         BreakpointCallback & callback) const
+    bool Process::TakeBreakpointDispatch(const uint64_t address, BreakpointInfo & info)
     {
-        std::shared_lock lock(mBreakpointMutex);
+        std::unique_lock lock(mBreakpointMutex);
         const auto it = mBreakpoints.find(address);
-        if(it == mBreakpoints.end())
+        if(it == mBreakpoints.end() || !it->second.user || !it->second.info.enabled)
             return false;
 
+        if(it->second.info.hitCount < std::numeric_limits<uint32_t>::max())
+            ++it->second.info.hitCount;
         info = it->second.info;
-        callback = it->second.callback;
         return true;
     }
 
-    bool Process::HasBreakpoint(const ptr address) const
-    {
-        std::shared_lock lock(mBreakpointMutex);
-        return mBreakpoints.count(address) != 0;
-    }
-
-    bool Process::HasBreakpointCallback(const ptr address) const
+    bool Process::HasBreakpoint(const uint64_t address) const
     {
         std::shared_lock lock(mBreakpointMutex);
         const auto it = mBreakpoints.find(address);
-        return it != mBreakpoints.end() && it->second.callback;
+        return it != mBreakpoints.end() && it->second.Active();
     }
 
-    bool Process::SetMemoryBreakpoint(const ptr address, const ptr size, const MemoryType type, const bool singleshot)
+    bool Process::HasUserBreakpoint(const uint64_t address) const
     {
-        (void)address;
-        (void)size;
-        (void)type;
-        (void)singleshot;
-        return false;
+        std::shared_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        return it != mBreakpoints.end() && it->second.user;
     }
 
-    bool Process::SetMemoryBreakpoint(const ptr address, const ptr size, const BreakpointCallback & cbBreakpoint, const MemoryType type, const bool singleshot)
+    bool Process::IsUserBreakpointEnabled(const uint64_t address) const
     {
-        (void)address;
-        (void)size;
-        (void)cbBreakpoint;
-        (void)type;
-        (void)singleshot;
-        return false;
+        std::shared_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        return it != mBreakpoints.end() && it->second.user && it->second.info.enabled;
     }
 
-    bool Process::DeleteMemoryBreakpoint(const ptr address)
+    bool Process::WillDisarmOnUserDisable(const uint64_t address) const
     {
-        (void)address;
-        return false;
+        std::shared_lock lock(mBreakpointMutex);
+        const auto it = mBreakpoints.find(address);
+        return it != mBreakpoints.end() && it->second.user && it->second.info.armed && it->second.internalRefs == 0;
     }
 
+    size_t Process::UserBreakpointCount() const
+    {
+        std::shared_lock lock(mBreakpointMutex);
+        size_t count = 0;
+        for(const auto & [address, bp] : mBreakpoints)
+        {
+            (void)address;
+            if(bp.user)
+                ++count;
+        }
+        return count;
+    }
+
+    std::vector<BreakpointInfo> Process::UserBreakpoints() const
+    {
+        std::shared_lock lock(mBreakpointMutex);
+        std::vector<BreakpointInfo> result;
+        result.reserve(mBreakpoints.size());
+        for(const auto & [address, bp] : mBreakpoints)
+        {
+            (void)address;
+            if(bp.user)
+                result.push_back(bp.info);
+        }
+        return result;
+    }
 }

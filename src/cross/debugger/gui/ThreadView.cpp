@@ -12,6 +12,12 @@
 
 namespace
 {
+#ifdef SCHED_DEADLINE
+    constexpr int kSchedDeadline = SCHED_DEADLINE;
+#else
+    constexpr int kSchedDeadline = 6;
+#endif
+
     QString formatDuration(const uint64_t ms)
     {
         const uint64_t days = ms / (1000ull * 60 * 60 * 24);
@@ -23,9 +29,9 @@ namespace
     QString formatCreationTime(const uint64_t ms)
     {
         if(ms == 0)
-            return QString();
+            return {};
         const QDateTime when = QDateTime::fromMSecsSinceEpoch(static_cast<qint64>(ms));
-        const QString clock = when.time().toString(QStringLiteral("HH:mm:ss.zzz"));
+        QString clock = when.time().toString(QStringLiteral("HH:mm:ss.zzz"));
         if(when.date() == QDate::currentDate())
             return clock;
         return QLocale().toString(when.date(), QLocale::ShortFormat) + ' ' + clock;
@@ -45,7 +51,7 @@ namespace
             return ThreadView::tr("FIFO %1").arg(t.rtPriority);
         case SCHED_RR:
             return ThreadView::tr("RR %1").arg(t.rtPriority);
-        case 6:
+        case kSchedDeadline:
             return ThreadView::tr("Deadline");
         default:
             return ThreadView::tr("Unknown");
@@ -59,10 +65,10 @@ ThreadView::ThreadView(DbgAdapter* adapter, QWidget* parent)
 {
     const int charwidth = getCharWidth();
     // TODO: Entry and Last Error columns once ElfBugThreadInfo can supply them.
-    addColumnAt(8 + charwidth * sizeof(unsigned int) * 2, tr("Number"), true, "", SortBy::AsInt);
-    addColumnAt(8 + charwidth * sizeof(unsigned int) * 2, tr("ID"), true, "", SortBy::AsInt);
-    addColumnAt(8 + charwidth * sizeof(duint) * 2, tr("FS Base"), true, "", SortBy::AsHex);
-    addColumnAt(8 + charwidth * sizeof(duint) * 2, tr("RIP"), true, "", SortBy::AsHex);
+    addColumnAt(8 + charwidth * static_cast<int>(sizeof(unsigned int)) * 2, tr("Number"), true, "", SortBy::AsInt);
+    addColumnAt(8 + charwidth * static_cast<int>(sizeof(unsigned int)) * 2, tr("ID"), true, "", SortBy::AsInt);
+    addColumnAt(8 + charwidth * static_cast<int>(sizeof(duint)) * 2, tr("FS Base"), true, "", SortBy::AsHex);
+    addColumnAt(8 + charwidth * static_cast<int>(sizeof(duint)) * 2, tr("RIP"), true, "", SortBy::AsHex);
     addColumnAt(8 + charwidth * 14, tr("Suspend Count"), true, "", SortBy::AsInt);
     addColumnAt(8 + charwidth * 12, tr("Priority"), true);
     addColumnAt(8 + charwidth * 20, tr("Wait Reason"), true);
@@ -72,28 +78,9 @@ ThreadView::ThreadView(DbgAdapter* adapter, QWidget* parent)
     addColumnAt(8, tr("Name"), true);
     enableMultiSelection(true);
 
-    setupContextMenu();
-
     connect(mAdapter, &DbgAdapter::threadsUpdated, this, &ThreadView::onThreadsUpdated, Qt::QueuedConnection);
-    connect(mAdapter, &DbgAdapter::sessionEnded, this, &ThreadView::onSessionEnded, Qt::QueuedConnection);
     connect(this, &AbstractStdTable::doubleClickedSignal, this, &ThreadView::onSwitchThread);
     connect(this, &AbstractStdTable::contextMenuSignal, this, &ThreadView::onContextMenu);
-}
-
-void ThreadView::setupContextMenu()
-{
-    mContextMenu = new QMenu(this);
-    mSwitchAction = mContextMenu->addAction(QIcon(QStringLiteral(":/Default/icons/thread-switch.png")), tr("Switch Thread"), this, &ThreadView::onSwitchThread);
-    mSuspendAction = mContextMenu->addAction(QIcon(QStringLiteral(":/Default/icons/thread-pause.png")), tr("Suspend Thread"), this, &ThreadView::onSuspendThread);
-    mResumeAction = mContextMenu->addAction(QIcon(QStringLiteral(":/Default/icons/thread-resume.png")), tr("Resume Thread"), this, &ThreadView::onResumeThread);
-    mSuspendAllAction = mContextMenu->addAction(QIcon(QStringLiteral(":/Default/icons/thread-pause.png")), tr("Suspend All Threads"), this, &ThreadView::onSuspendAll);
-    mResumeAllAction = mContextMenu->addAction(QIcon(QStringLiteral(":/Default/icons/thread-resume.png")), tr("Resume All Threads"), this, &ThreadView::onResumeAll);
-    mContextMenu->addSeparator();
-    mSetNameAction = mContextMenu->addAction(QIcon(QStringLiteral(":/Default/icons/thread-setname.png")), tr("Set Name"), this, &ThreadView::onSetName);
-    mContextMenu->addSeparator();
-    QMenu* copyMenu = new QMenu(tr("&Copy"), mContextMenu);
-    setupCopyMenu(copyMenu);
-    mContextMenu->addMenu(copyMenu);
 }
 
 QString ThreadView::paintContent(QPainter* painter, duint row, duint col, int x, int y, int w, int h)
@@ -105,7 +92,7 @@ QString ThreadView::paintContent(QPainter* painter, duint row, duint col, int x,
         painter->fillRect(QRect(x, y, w, h), QBrush(ConfigColor("ThreadCurrentBackgroundColor")));
         painter->setPen(QPen(ConfigColor("ThreadCurrentColor")));
         painter->drawText(QRect(x + 4, y, w - 4, h), Qt::AlignVCenter | Qt::AlignLeft, ret);
-        ret = "";
+        ret = QString();
     }
     return ret;
 }
@@ -124,6 +111,11 @@ void ThreadView::hideEvent(QHideEvent* event)
 
 void ThreadView::onThreadsUpdated(const QVector<DbgThreadInfo> & threads, const pid_t currentTid)
 {
+    if(!mAdapter->isActive())
+    {
+        onSessionEnded();
+        return;
+    }
     setRowCount(threads.size());
     for(int i = 0; i < threads.size(); ++i)
     {
@@ -189,38 +181,29 @@ void ThreadView::setSelectedSuspended(const bool suspended)
     }
 }
 
-void ThreadView::onSuspendThread()
+void ThreadView::onContextMenu(const QPoint & pos)
 {
-    setSelectedSuspended(true);
-}
-
-void ThreadView::onResumeThread()
-{
-    setSelectedSuspended(false);
-}
-
-void ThreadView::onSuspendAll()
-{
-    if(mAdapter->isActive())
-        mAdapter->setAllThreadsSuspended(true);
-}
-
-void ThreadView::onResumeAll()
-{
-    if(mAdapter->isActive())
-        mAdapter->setAllThreadsSuspended(false);
-}
-
-void ThreadView::onContextMenu(const QPoint & pos) const
-{
-    if(!getRowCount())
+    if(!getRowCount() || !mAdapter->isActive())
         return;
-    const bool active = mAdapter->isActive();
-    mSwitchAction->setEnabled(active);
-    mSetNameAction->setEnabled(active);
-    mSuspendAction->setEnabled(active);
-    mResumeAction->setEnabled(active);
-    mSuspendAllAction->setEnabled(active);
-    mResumeAllAction->setEnabled(active);
-    mContextMenu->exec(mapToGlobal(pos));
+
+    QMenu menu(this);
+    menu.addAction(DIcon("thread-switch"), tr("Switch Thread"), this, &ThreadView::onSwitchThread);
+    menu.addAction(DIcon("thread-pause"), tr("Suspend Thread"), this, [this] { setSelectedSuspended(true); });
+    menu.addAction(DIcon("thread-resume"), tr("Resume Thread"), this, [this] { setSelectedSuspended(false); });
+    menu.addAction(DIcon("thread-pause"), tr("Suspend All Threads"), this, [this]
+    {
+        if(mAdapter->isActive())
+            mAdapter->setAllThreadsSuspended(true);
+    });
+    menu.addAction(DIcon("thread-resume"), tr("Resume All Threads"), this, [this]
+    {
+        if(mAdapter->isActive())
+            mAdapter->setAllThreadsSuspended(false);
+    });
+    menu.addSeparator();
+    menu.addAction(DIcon("thread-setname"), tr("Set Name"), this, &ThreadView::onSetName);
+    menu.addSeparator();
+    QMenu* copyMenu = menu.addMenu(tr("&Copy"));
+    setupCopyMenu(copyMenu);
+    menu.exec(mapToGlobal(pos));
 }

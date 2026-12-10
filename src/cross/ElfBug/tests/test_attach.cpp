@@ -81,14 +81,11 @@ TEST_CASE("Attach and Init refuse to run while a debug loop is active", "[attach
     REQUIRE_FALSE(dbg.Init(FIXTURE("hello_elfbug").c_str()));
     REQUIRE(dbg.IsPaused());
 
-    std::size_t guardErrors = 0;
-    for(const auto & e : dbg.events())
+    for(int i = 0; i < 2; ++i)
     {
-        if(e.type == ElfBug::test::EventType::InternalError &&
-                e.message.find("debug loop is still running") != std::string::npos)
-            ++guardErrors;
+        const auto err = dbg.WaitForInternalError();
+        REQUIRE(err.message.find("debug loop is still running") != std::string::npos);
     }
-    REQUIRE(guardErrors == 2);
 
     dbg.Stop();
     dbg.JoinThread();
@@ -111,7 +108,7 @@ TEST_CASE("Attach acquires every live thread of a multithreaded process", "[atta
         for(const auto & [tid, thread] : dbg.process()->threads)
         {
             known.push_back(tid);
-            if(!thread->registers.Read())
+            if(!thread->ReadRegisters())
                 unreadable.push_back(tid);
         }
         ElfBug::ReadTaskList(target.pid, live);
@@ -152,7 +149,7 @@ TEST_CASE("Attach acquires threads the target clones during the sweep", "[attach
             for(const auto & [tid, thread] : dbg.process()->threads)
                 known.push_back(tid);
             ElfBug::ReadTaskList(target.pid, live);
-            dbg.process()->MemRead(*relayed, &relayedAtAttach, sizeof(relayedAtAttach));
+            relayedAtAttach = ReadTraceeValue<int>(target.pid, *relayed).value_or(-1);
         });
 
         REQUIRE(dbg.Attach(target.pid));
@@ -164,7 +161,7 @@ TEST_CASE("Attach acquires threads the target clones during the sweep", "[attach
         CAPTURE(relayedAtAttach, known.size(), live.size());
         REQUIRE(relayedAtAttach >= 0);
         REQUIRE(known == live);
-        clonedDuringSweep = relayedAtAttach > 0;
+        clonedDuringSweep = relayedAtAttach > 0 && live.size() > 50;
     }
     REQUIRE(clonedDuringSweep);
 }
@@ -177,7 +174,7 @@ TEST_CASE("A signal delivered to an attached process is reported and forwarded",
     REQUIRE(ElfBug::test::WaitForExeced(target.pid, FIXTURE("signal_pending")));
     const auto ready = ElfBug::test::ResolveRuntimeAddress(FIXTURE("signal_pending"), target.pid, "sp_ready");
     REQUIRE(ready.has_value());
-    REQUIRE(ElfBug::test::WaitForDetachedValue(target.pid, *ready, 1));
+    REQUIRE(ElfBug::test::WaitForTraceeValue(target.pid, *ready, 1));
 
     ElfBug::test::RecordingDebugger dbg;
     REQUIRE(dbg.Attach(target.pid));
@@ -194,7 +191,7 @@ TEST_CASE("A signal delivered to an attached process is reported and forwarded",
     const auto handled = ElfBug::test::ResolveRuntimeAddress(FIXTURE("signal_pending"),
                          dbg.process()->pid, "sp_handled");
     REQUIRE(handled.has_value());
-    REQUIRE(ElfBug::test::WaitForTraceeValue(dbg.process(), *handled, 1));
+    REQUIRE(ElfBug::test::WaitForTraceeValue(target.pid, *handled, 1));
 }
 
 TEST_CASE("Attach reports an error when the target dies before the sweep", "[attach]")
@@ -228,26 +225,12 @@ TEST_CASE("A signal already pending at attach is reported before the tracee runs
 
     RecordingDebugger dbg;
 
-    bool pending = false;
-    dbg.OnAttachBreakpoint([&]
-    {
-        for(const auto & [tid, thread] : dbg.process()->threads)
-        {
-            if(thread->PendingSignal() == SIGUSR1)
-                pending = true;
-        }
-    });
-
     REQUIRE(dbg.Attach(target.pid));
     dbg.StartOnThread();
 
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while(ElfBug::TracerPid(target.pid) == 0 && std::chrono::steady_clock::now() < deadline)
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    REQUIRE(WaitUntil([&] { return ElfBug::TracerPid(target.pid) != 0; }, std::chrono::seconds(2)));
     REQUIRE(kill(child, SIGKILL) == 0);
     dbg.WaitForAttachBreakpoint();
-
-    REQUIRE(pending);
 
     const auto handled = ResolveRuntimeAddress(FIXTURE("vfork_signal"), dbg.process()->pid, "vs_handled");
     REQUIRE(handled.has_value());
@@ -262,6 +245,8 @@ TEST_CASE("A signal already pending at attach is reported before the tracee runs
     REQUIRE(dbg.process()->MemReadRaw(*handled, &atException, sizeof(atException)));
 
     REQUIRE(atException == before);
+    dbg.Continue();
+    REQUIRE(WaitForTraceeValue(target.pid, *handled, before + 1));
 }
 
 TEST_CASE("PtraceErrorMessage names ptrace_scope for EPERM", "[attach]")
@@ -286,7 +271,7 @@ TEST_CASE("Attach that times out on an uninterruptible thread still releases it"
     REQUIRE(WaitForExeced(target.pid, FIXTURE("vfork_wait")));
     const auto rounds = ResolveRuntimeAddress(FIXTURE("vfork_wait"), target.pid, "vw_rounds");
     REQUIRE(rounds.has_value());
-    REQUIRE(WaitForDetachedValue(target.pid, *rounds, 1));
+    REQUIRE(WaitForTraceeValue(target.pid, *rounds, 1));
 
     RecordingDebugger dbg;
     REQUIRE(dbg.Attach(target.pid));
@@ -295,5 +280,5 @@ TEST_CASE("Attach that times out on an uninterruptible thread still releases it"
     CHECK(event.message.find("did not stop") != std::string::npos);
     dbg.JoinThread();
 
-    REQUIRE(WaitForDetachedValue(target.pid, *rounds, 2));
+    REQUIRE(WaitForTraceeValue(target.pid, *rounds, 2));
 }

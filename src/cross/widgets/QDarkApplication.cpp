@@ -108,6 +108,7 @@ QDarkApplication::QDarkApplication(int & argc, char** argv)
     const QColor number("#d19a66");
     const QColor reg("#e06c75");
     const QColor constant("#56b6c2");
+    const QColor cip("#a6f93e");
 
     QPalette palette;
     palette.setColor(QPalette::Window, background);
@@ -153,6 +154,9 @@ QDarkApplication::QDarkApplication(int & argc, char** argv)
 
     Config()->Colors["DisassemblyBreakpointColor"] = Qt::black;
     Config()->Colors["DisassemblyBreakpointBackgroundColor"] = Qt::red;
+    Config()->Colors["DisassemblyCipColor"] = Qt::white;
+    Config()->Colors["DisassemblyCipBackgroundColor"] = QColor("#C24000");
+    Config()->Colors["DisassemblyAddressColor"] = QColor("#a0a0a0");
 
     Config()->Colors["HexDumpByte00Color"] = accent;
     Config()->Colors["HexDumpByte7FColor"] = ret;
@@ -168,7 +172,7 @@ QDarkApplication::QDarkApplication(int & argc, char** argv)
     Config()->Colors["RegistersExtraInfoColor"] = disabled;
 
     Config()->Colors["StackCspBackgroundColor"] = Qt::transparent;
-    Config()->Colors["StackCspColor"] = QColor("#a6f93e");
+    Config()->Colors["StackCspColor"] = cip;
     Config()->Colors["StackAddressColor"] = QColor("#a0a0a0");
     Config()->Colors["StackAddressBackgroundColor"] = Qt::transparent;
     Config()->Colors["StackSelectedAddressColor"] = text;
@@ -179,6 +183,13 @@ QDarkApplication::QDarkApplication(int & argc, char** argv)
 
     Config()->Colors["ThreadCurrentBackgroundColor"] = QColor("#C24000");
     Config()->Colors["ThreadCurrentColor"] = Qt::white;
+
+    Config()->Colors["MemoryMapCipBackgroundColor"] = Qt::transparent;
+    Config()->Colors["MemoryMapCipColor"] = cip;
+    Config()->Colors["MemoryMapSectionTextColor"] = accent;
+
+    Config()->Colors["SymbolLoadedTextColor"] = jump;
+    Config()->Colors["SearchListViewHighlightColor"] = ret;
 
     // Instruction colors shared by all cross-platform data views.
     const QColor& comment = disabled;

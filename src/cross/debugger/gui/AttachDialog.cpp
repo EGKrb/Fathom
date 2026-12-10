@@ -1,4 +1,5 @@
 #include "gui/AttachDialog.h"
+#include "core/DbgAdapter.h"
 
 #include <BasicView/StdSearchListView.h>
 #include <Configuration.h>
@@ -10,8 +11,6 @@
 #include <QVBoxLayout>
 #include <unistd.h>
 #include <vector>
-
-#include "core/DbgAdapter.h"
 
 AttachDialog::AttachDialog(QWidget* parent)
     : QDialog(parent)
@@ -29,7 +28,7 @@ AttachDialog::AttachDialog(QWidget* parent)
     mSearchListView->mSearchStartCol = 0;
 
     const int charwidth = mSearchListView->getCharWidth();
-    mSearchListView->addColumnAt(charwidth * sizeof(int) * 2 + 8, tr("PID"), true, QString(), StdTable::SortBy::AsInt);
+    mSearchListView->addColumnAt(charwidth * static_cast<int>(sizeof(int)) * 2 + 8, tr("PID"), true, QString(), StdTable::SortBy::AsInt);
     mSearchListView->addColumnAt(150, tr("Name"), true);
     mSearchListView->addColumnAt(500, tr("Path"), true);
     mSearchListView->addColumnAt(800, tr("Command Line Arguments"), true);

@@ -1,14 +1,33 @@
 #include <ElfBug/process/ProcFs.h>
 #include <fcntl.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
+#include <climits>
 
 namespace ElfBug::procfs
 {
     namespace
     {
         constexpr std::string_view kWhitespace = " \t\n";
+
+        uint64_t bootTimeMs()
+        {
+            static std::atomic<uint64_t> cached{0};
+            const uint64_t known = cached.load(std::memory_order_relaxed);
+            if(known != 0)
+                return known;
+
+            const std::string stat = ReadFile("/proc/stat");
+            const uint64_t btime = ParseNumber<uint64_t>(FindValue(stat, "btime")).value_or(0);
+            if(btime == 0)
+                return 0;
+            const uint64_t result = btime * 1000u;
+            cached.store(result, std::memory_order_relaxed);
+            return result;
+        }
 
         std::string_view takeToken(std::string_view & text)
         {
@@ -75,6 +94,16 @@ namespace ElfBug::procfs
         return text;
     }
 
+    // The kernel fails with ENAMETOOLONG rather than return a path longer than PATH_MAX.
+    std::string ReadLink(const std::string & path)
+    {
+        char buffer[PATH_MAX];
+        const ssize_t n = readlink(path.c_str(), buffer, sizeof(buffer));
+        if(n <= 0 || static_cast<size_t>(n) >= sizeof(buffer))
+            return {};
+        return std::string(StripDeletedSuffix({buffer, static_cast<size_t>(n)}));
+    }
+
     std::string_view Trim(const std::string_view text)
     {
         const size_t first = text.find_first_not_of(kWhitespace);
@@ -105,7 +134,6 @@ namespace ElfBug::procfs
         return {};
     }
 
-    // The kernel appends this to the path of an unlinked file.
     std::string_view StripDeletedSuffix(std::string_view path)
     {
         constexpr std::string_view deleted = " (deleted)";
@@ -114,26 +142,22 @@ namespace ElfBug::procfs
         return path;
     }
 
-    // start-end perms offset device inode [path]
+    // start-end perms offset major:minor inode [path]
     std::optional<MapsLine> ParseMapsLine(std::string_view line)
     {
-        const std::string_view range = takeToken(line);
+        std::string_view range = takeToken(line);
         const std::string_view perms = takeToken(line);
         const auto offset = ParseNumber<uint64_t>(takeToken(line), 16);
-        const std::string_view device = takeToken(line);
-        const std::string_view inode = takeToken(line);
-        if(perms.size() != 4 || !offset || device.empty() || inode.empty())
+        std::string_view device = takeToken(line);
+        const auto inode = ParseNumber<ino_t>(takeToken(line));
+        const auto major = ParseNumber<unsigned>(takePiece(device, ':'), 16);
+        const auto minor = ParseNumber<unsigned>(device, 16);
+        const auto start = ParseNumber<uint64_t>(takePiece(range, '-'), 16);
+        const auto end = ParseNumber<uint64_t>(range, 16);
+        if(perms.size() != 4 || !offset || !inode || !major || !minor || !start || !end)
             return std::nullopt;
 
-        const size_t dash = range.find('-');
-        if(dash == std::string_view::npos)
-            return std::nullopt;
-        const auto start = ParseNumber<uint64_t>(range.substr(0, dash), 16);
-        const auto end = ParseNumber<uint64_t>(range.substr(dash + 1), 16);
-        if(!start || !end)
-            return std::nullopt;
-
-        return MapsLine{*start, *end, *offset, perms, StripDeletedSuffix(Trim(line))};
+        return MapsLine{*start, *end, *offset, {makedev(*major, *minor), *inode}, perms, StripDeletedSuffix(Trim(line))};
     }
 
     // comm (field 2) can hold spaces and parentheses, so it runs to the last ')'.
@@ -148,5 +172,62 @@ namespace ElfBug::procfs
         for(const std::string_view field : Split(Trim(stat.substr(close + 1)), ' '))
             fields.push_back(field);
         return fields;
+    }
+
+    ThreadStat ReadThreadStat(const pid_t pid, const pid_t tid)
+    {
+        ThreadStat result;
+        const std::string stat = ReadFile(TaskPath(pid, tid, "stat"));
+        const auto fields = StatFields(stat);
+        const long ticks = sysconf(_SC_CLK_TCK);
+        if(fields.size() <= kStatPolicy || ticks <= 0)
+            return result;
+
+        const auto milliseconds = [&](const size_t field)
+        {
+            return ParseNumber<uint64_t>(fields[field]).value_or(0) * 1000u / static_cast<uint64_t>(ticks);
+        };
+        const auto number = [&](const size_t field)
+        {
+            return ParseNumber<int32_t>(fields[field]);
+        };
+
+        result.userTimeMs = milliseconds(kStatUtime);
+        result.kernelTimeMs = milliseconds(kStatStime);
+        const uint64_t boot = bootTimeMs();
+        result.startTimeMs = boot ? boot + milliseconds(kStatStartTime) : 0;
+        result.nice = number(kStatNice).value_or(0);
+        result.rtPriority = number(kStatRtPriority).value_or(0);
+        result.policy = number(kStatPolicy).value_or(-1);
+        return result;
+    }
+
+    std::string ReadThreadName(const pid_t pid, const pid_t tid)
+    {
+        return ReadLine(TaskPath(pid, tid, "comm"));
+    }
+
+    std::string ReadWaitReason(const pid_t pid, const pid_t tid)
+    {
+        std::string reason = ReadLine(TaskPath(pid, tid, "wchan"));
+        if(reason == "0" || reason == "ptrace_stop" || reason == "do_signal_stop")
+            return {};
+        return reason;
+    }
+
+    bool HasPendingSignal(const pid_t pid, const pid_t tid, const int signal)
+    {
+        if(signal < 1 || signal > 64)
+            return false;
+        const std::string status = ReadFile(TaskPath(pid, tid, "status"));
+        const auto mask = ParseNumber<uint64_t>(FindValue(status, "SigPnd:"), 16);
+        if(!mask)
+            return false;
+        return (*mask & (uint64_t{1} << (signal - 1))) != 0;
+    }
+
+    int ReadPtraceScope()
+    {
+        return ParseNumber<int>(ReadLine("/proc/sys/kernel/yama/ptrace_scope")).value_or(0);
     }
 }

@@ -1,14 +1,17 @@
 #pragma once
 
+#include <ElfBug/core/StepOver.h>
+#include <ElfBug/process/TraceeMemory.h>
+#include <ElfBug/thread/Thread.h>
+#include <ElfBug/types/Breakpoint.h>
 #include <sys/types.h>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
 #include <vector>
-#include <ElfBug/types/ElfBug.h>
-#include <ElfBug/types/Global.h>
-#include <ElfBug/thread/Thread.h>
 
 namespace ElfBug
 {
@@ -16,10 +19,9 @@ namespace ElfBug
     {
     public:
         pid_t pid = 0;
-        Arch arch = Arch::Unknown;
         std::unordered_map<pid_t, std::unique_ptr<Thread>> threads;
 
-        explicit Process(pid_t pid);
+        explicit Process(pid_t processPid);
         ~Process();
 
         Process(const Process &) = delete;
@@ -29,50 +31,53 @@ namespace ElfBug
 
         [[nodiscard]] Thread* FindThread(pid_t tid) const;
 
-        [[nodiscard]] bool MemRead(ptr address, void* buffer, ptr size, ptr* bytesRead = nullptr) const;
-        [[nodiscard]] bool MemReadRaw(ptr address, void* buffer, ptr size, ptr* bytesRead = nullptr) const;
-        bool MemWrite(ptr address, const void* buffer, ptr size, ptr* bytesWritten = nullptr);
-        bool MemWriteRaw(ptr address, const void* buffer, ptr size, ptr* bytesWritten = nullptr);
-        [[nodiscard]] bool MemIsValidPtr(ptr address) const;
-        bool MemProtect(ptr address, ptr size, uint32 newProtect, const uint32* oldProtect = nullptr);
+        [[nodiscard]] bool MemRead(uint64_t address, void* buffer, size_t size, size_t* bytesRead = nullptr) const;
+        [[nodiscard]] bool MemReadRaw(uint64_t address, void* buffer, size_t size, size_t* bytesRead = nullptr) const;
+        bool MemWrite(uint64_t address, const void* buffer, size_t size, size_t* bytesWritten = nullptr);
+        bool MemWriteRaw(uint64_t address, const void* buffer, size_t size, size_t* bytesWritten = nullptr);
 
-        // Only ShortInt3 is implemented so far (eventually will be parity with Windows)
-        bool SetBreakpoint(ptr address, bool singleshot = false, SoftwareType type = SoftwareType::ShortInt3);
-        bool SetBreakpoint(ptr address, const BreakpointCallback & cbBreakpoint, bool singleshot = false, SoftwareType type = SoftwareType::ShortInt3);
-        bool DeleteBreakpoint(ptr address);
+        bool SetBreakpoint(uint64_t address, bool armNow = true);
+        bool SetInternalBreakpoint(uint64_t address, bool armNow = true);
+        bool ReleaseInternalBreakpoint(uint64_t address);
+        bool ForgetInternalBreakpoint(uint64_t address);
+        bool SetBreakpointEnabled(uint64_t address, bool enabled, bool armNow = true);
+        bool ResetBreakpointHitCount(uint64_t address);
+        bool DeleteBreakpoint(uint64_t address);
 
-        bool DisarmBreakpointByte(ptr address);
-        bool RearmBreakpointByte(ptr address);
+        bool DisarmBreakpointByte(uint64_t address);
+        bool RearmBreakpointByte(uint64_t address);
         // Unpatches every armed software breakpoint. Teardown only: the records stay.
         bool DisarmAllBreakpointBytes();
         // Drops the record without touching tracee memory (post-exec cleanup).
-        bool ForgetBreakpoint(ptr address);
-        // Re-reads and re-arms at each address the new image still maps.
+        bool ForgetBreakpoint(uint64_t address);
+        // Re-reads and re-arms each enabled breakpoint at addresses the new image still maps.
         void ReseatBreakpointsAfterExec();
         void ForgetBreakpointsAfterExec();
 
-        // TODO: implement via mprotect + SIGSEGV handling
-        bool SetMemoryBreakpoint(ptr address, ptr size, MemoryType type = MemoryType::Access, bool singleshot = true);
-        bool SetMemoryBreakpoint(ptr address, ptr size, const BreakpointCallback & cbBreakpoint, MemoryType type = MemoryType::Access, bool singleshot = true);
-        bool DeleteMemoryBreakpoint(ptr address);
-
-        [[nodiscard]] bool HasBreakpoint(ptr address) const;
-        [[nodiscard]] bool HasBreakpointCallback(ptr address) const;
-        // Copies out what a hit needs so the callback runs without holding the lock.
-        [[nodiscard]] bool TakeBreakpointDispatch(ptr address, BreakpointInfo & info, BreakpointCallback & callback) const;
-        [[nodiscard]] StepOverKind ClassifyStepOverAt(ptr rip, ptr & nextAddr) const;
+        // True when an active trap (enabled user or internal) exists at address.
+        [[nodiscard]] bool HasBreakpoint(uint64_t address) const;
+        // True when any user breakpoint record exists at address (enabled or disabled).
+        [[nodiscard]] bool HasUserBreakpoint(uint64_t address) const;
+        [[nodiscard]] bool IsUserBreakpointEnabled(uint64_t address) const;
+        // True when disabling or deleting the user breakpoint at address will unpatch an armed byte.
+        [[nodiscard]] bool WillDisarmOnUserDisable(uint64_t address) const;
+        [[nodiscard]] size_t UserBreakpointCount() const;
+        [[nodiscard]] std::vector<BreakpointInfo> UserBreakpoints() const;
+        // Increments hitCount and copies out the record so the callback runs without holding the lock.
+        [[nodiscard]] bool TakeBreakpointDispatch(uint64_t address, BreakpointInfo & info);
+        [[nodiscard]] StepOverKind ClassifyStepOverAt(uint64_t rip, uint64_t & nextAddr) const;
 
         // Drops the /proc/pid/mem descriptor; it is reopened lazily. Needed after execve.
         void ResetMemFd() const;
 
     private:
-        // Guards the breakpoint maps, which any thread touches while the tracee is paused.
+        // Guards mBreakpoints; accessed from both the tracer and caller threads.
         mutable std::shared_mutex mBreakpointMutex;
         SoftwareBreakpointMap mBreakpoints;
-        SoftwareBreakpoint* setBreakpointLocked(ptr address, bool singleshot);
-        bool pokeByte(ptr address, uint8 byte);
-        BreakpointInfo* findSoftwareBreakpoint(ptr address);
-        void unpatchBreakpointBytesLocked(ptr address, void* buffer, ptr size) const;
+        bool armByteLocked(uint64_t address, SoftwareBreakpoint & bp, bool armNow);
+        SoftwareBreakpoint* setBreakpointLocked(uint64_t address, bool internal, bool armNow);
+        bool pokeByte(uint64_t address, uint8_t byte);
+        void unpatchBreakpointBytesLocked(uint64_t address, void* buffer, size_t size) const;
 
         int memFdLocked() const;
         ssize_t memPread(void* buffer, size_t size, off_t offset) const;

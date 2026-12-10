@@ -4,10 +4,19 @@
 
 namespace ElfBug
 {
-    Thread::Thread(const pid_t tid)
-        : tid(tid)
-        , registers(tid)
+    Thread::Thread(const pid_t threadId)
+        : tid(threadId)
     {
+    }
+
+    bool Thread::ReadRegisters()
+    {
+        return ptrace(PTRACE_GETREGS, tid, nullptr, &regs) != -1;
+    }
+
+    bool Thread::WriteRegisters()
+    {
+        return ptrace(PTRACE_SETREGS, tid, nullptr, &regs) != -1;
     }
 
     bool Thread::StepInto(const int signal)

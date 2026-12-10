@@ -56,6 +56,8 @@ set(widgets_SOURCES
     ${widgets_SOURCE_DIR}/BasicView/SearchListView.h
     ${widgets_SOURCE_DIR}/BasicView/StdSearchListView.cpp
     ${widgets_SOURCE_DIR}/BasicView/StdSearchListView.h
+    ${widgets_SOURCE_DIR}/BasicView/StdIconSearchListView.cpp
+    ${widgets_SOURCE_DIR}/BasicView/StdIconSearchListView.h
     ${widgets_SOURCE_DIR}/BasicView/StdIconTable.cpp
     ${widgets_SOURCE_DIR}/BasicView/StdIconTable.h
     ${widgets_SOURCE_DIR}/BasicView/StdTableSearchList.cpp
@@ -139,6 +141,10 @@ target_include_directories(x64dbg_widgets PRIVATE
 
 source_group(TREE ${widgets_SOURCE_DIR} FILES ${widgets_SOURCES})
 source_group(TREE ${CMAKE_CURRENT_SOURCE_DIR} PREFIX hook FILES ${hook_SOURCES})
+
+target_compile_features(x64dbg_widgets PUBLIC
+    cxx_std_17
+)
 
 target_compile_definitions(x64dbg_widgets PRIVATE
     QT_NO_DEPRECATED_WARNINGS

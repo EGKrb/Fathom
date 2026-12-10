@@ -29,6 +29,7 @@ option(LIBPL_ENABLE_CLI "" OFF)
 option(LIBPL_ENABLE_TESTS "" OFF)
 option(LIBWOLV_ENABLE_TESTS "" OFF)
 option(ELFBUG_BUILD_TESTS "" OFF)
+option(X64DBG_RELEASE "" OFF)
 
 project(cross
 	LANGUAGES
@@ -257,13 +258,28 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
 		"ElfBug/ElfBug/api/elfbug_api.cpp"
 		"ElfBug/ElfBug/api/elfbug_api.h"
 		"ElfBug/ElfBug/core/Debugger.Attach.cpp"
+		"ElfBug/ElfBug/core/Debugger.Events.cpp"
 		"ElfBug/ElfBug/core/Debugger.Launch.cpp"
-		"ElfBug/ElfBug/core/Debugger.Loop.Events.cpp"
-		"ElfBug/ElfBug/core/Debugger.Loop.Signal.cpp"
 		"ElfBug/ElfBug/core/Debugger.Loop.cpp"
-		"ElfBug/ElfBug/core/Debugger.StepOver.cpp"
+		"ElfBug/ElfBug/core/Debugger.Signals.cpp"
+		"ElfBug/ElfBug/core/Debugger.Stepping.cpp"
+		"ElfBug/ElfBug/core/Debugger.Threads.cpp"
 		"ElfBug/ElfBug/core/Debugger.cpp"
 		"ElfBug/ElfBug/core/Debugger.h"
+		"ElfBug/ElfBug/core/Session.cpp"
+		"ElfBug/ElfBug/core/Session.h"
+		"ElfBug/ElfBug/core/SignalFilters.cpp"
+		"ElfBug/ElfBug/core/SignalFilters.h"
+		"ElfBug/ElfBug/core/StepOver.cpp"
+		"ElfBug/ElfBug/core/StepOver.h"
+		"ElfBug/ElfBug/elf/ElfImage.cpp"
+		"ElfBug/ElfBug/elf/ElfImage.h"
+		"ElfBug/ElfBug/elf/ElfImageCache.cpp"
+		"ElfBug/ElfBug/elf/ElfImageCache.h"
+		"ElfBug/ElfBug/elf/ElfSymbols.cpp"
+		"ElfBug/ElfBug/elf/ElfSymbols.h"
+		"ElfBug/ElfBug/process/MemoryMap.cpp"
+		"ElfBug/ElfBug/process/MemoryMap.h"
 		"ElfBug/ElfBug/process/ProcFs.cpp"
 		"ElfBug/ElfBug/process/ProcFs.h"
 		"ElfBug/ElfBug/process/Process.Breakpoint.cpp"
@@ -274,17 +290,15 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
 		"ElfBug/ElfBug/process/ProcessArch.h"
 		"ElfBug/ElfBug/process/ProcessList.cpp"
 		"ElfBug/ElfBug/process/ProcessList.h"
-		"ElfBug/ElfBug/process/StepOver.cpp"
-		"ElfBug/ElfBug/process/StepOver.h"
-		"ElfBug/ElfBug/thread/Registers.cpp"
-		"ElfBug/ElfBug/thread/Registers.h"
-		"ElfBug/ElfBug/thread/Thread.HardwareBreakpoint.cpp"
+		"ElfBug/ElfBug/process/TraceeMemory.cpp"
+		"ElfBug/ElfBug/process/TraceeMemory.h"
 		"ElfBug/ElfBug/thread/Thread.cpp"
 		"ElfBug/ElfBug/thread/Thread.h"
+		"ElfBug/ElfBug/types/Arch.h"
 		"ElfBug/ElfBug/types/Breakpoint.h"
-		"ElfBug/ElfBug/types/ElfBug.h"
-		"ElfBug/ElfBug/types/Global.h"
+		"ElfBug/ElfBug/types/ImageId.h"
 		"ElfBug/ElfBug/types/Ptrace.h"
+		"ElfBug/ElfBug/types/Utf8.h"
 		cmake.toml
 	)
 
@@ -318,12 +332,26 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
 		"debugger/core/DbgAdapter.cpp"
 		"debugger/core/DbgAdapter.h"
 		"debugger/core/LinuxArchitecture.h"
+		"debugger/core/SettingsStore.cpp"
+		"debugger/core/SettingsStore.h"
+		"debugger/core/SignalInfo.cpp"
+		"debugger/core/SignalInfo.h"
 		"debugger/gui/AttachDialog.cpp"
 		"debugger/gui/AttachDialog.h"
+		"debugger/gui/BreakpointsView.cpp"
+		"debugger/gui/BreakpointsView.h"
 		"debugger/gui/CPUStack.cpp"
 		"debugger/gui/CPUStack.h"
+		"debugger/gui/GotoDialog.cpp"
+		"debugger/gui/GotoDialog.h"
 		"debugger/gui/MainWindow.cpp"
 		"debugger/gui/MainWindow.h"
+		"debugger/gui/MemoryMapView.cpp"
+		"debugger/gui/MemoryMapView.h"
+		"debugger/gui/SettingsDialog.cpp"
+		"debugger/gui/SettingsDialog.h"
+		"debugger/gui/SymbolView.cpp"
+		"debugger/gui/SymbolView.h"
 		"debugger/gui/ThreadView.cpp"
 		"debugger/gui/ThreadView.h"
 		"debugger/main.cpp"
@@ -353,6 +381,12 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_
 	get_directory_property(CMKR_VS_STARTUP_PROJECT DIRECTORY ${PROJECT_SOURCE_DIR} DEFINITION VS_STARTUP_PROJECT)
 	if(NOT CMKR_VS_STARTUP_PROJECT)
 		set_property(DIRECTORY ${PROJECT_SOURCE_DIR} PROPERTY VS_STARTUP_PROJECT debugger)
+	endif()
+
+	set(CMKR_TARGET debugger)
+	target_sources(debugger PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../gui/resource.qrc)
+	if(X64DBG_RELEASE)
+		target_compile_definitions(debugger PRIVATE X64DBG_RELEASE)
 	endif()
 
 endif()

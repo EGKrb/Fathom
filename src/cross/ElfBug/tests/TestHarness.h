@@ -21,6 +21,20 @@
 
 namespace ElfBug::test
 {
+    // Polls pred every millisecond until it holds or the timeout passes.
+    template<typename Pred>
+    [[nodiscard]] bool WaitUntil(Pred pred, const std::chrono::milliseconds timeout = std::chrono::seconds(5))
+    {
+        const auto start = std::chrono::steady_clock::now();
+        while(std::chrono::steady_clock::now() - start < timeout)
+        {
+            if(pred())
+                return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
+
     // R or S, so a zombie does not count.
     [[nodiscard]] inline bool ProcessIsRunning(const pid_t pid)
     {
@@ -35,14 +49,7 @@ namespace ElfBug::test
     [[nodiscard]] inline bool WaitForProcessRunning(const pid_t pid,
             const std::chrono::milliseconds timeout = std::chrono::seconds(5))
     {
-        const auto start = std::chrono::steady_clock::now();
-        while(std::chrono::steady_clock::now() - start < timeout)
-        {
-            if(ProcessIsRunning(pid))
-                return true;
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
-        }
-        return false;
+        return WaitUntil([pid] { return ProcessIsRunning(pid); }, timeout);
     }
 
     // A dying process reads R briefly, so sample again after a settle.
@@ -70,6 +77,7 @@ namespace ElfBug::test
         InternalError,
         Detach,
         Exec,
+        SignalFiltered,
     };
 
     struct Event
@@ -78,10 +86,11 @@ namespace ElfBug::test
         std::chrono::steady_clock::time_point when{};
         pid_t pid = 0;
         int exitCode = 0;
-        ptr address = 0;
+        uint64_t address = 0;
         int signal = 0;
         std::string message;
-        ptr instructionPointer = 0;
+        uint64_t instructionPointer = 0;
+        bool passed = false;
     };
 
     // Separate from InternalError, so a test can expect silence.
@@ -114,6 +123,9 @@ namespace ElfBug::test
             mLoopThread.join();
             if(!stuck.empty())
                 throw std::runtime_error("debug loop did not exit on its own: " + stuck);
+            if(mLoopDone.valid())
+                mLoopDone.get();
+            throwIfUnconsumedInternalError();
         }
 
         ~RecordingDebugger() override
@@ -148,7 +160,7 @@ namespace ElfBug::test
             return n;
         }
 
-        Process* process() const { return mProcess; }
+        Process* process() const { return mProcess.get(); }
         Thread* currentThread() const { return mThread; }
 
         // Runs on the tracer thread.
@@ -175,20 +187,25 @@ namespace ElfBug::test
             mOnDetach = std::move(fn);
         }
 
+        // Runs on the tracer thread with the signal's tid, before the thread is continued or parked.
+        void OnSignalFiltered(std::function<void(pid_t)> fn)
+        {
+            mOnSignalFiltered = std::move(fn);
+        }
+
         bool WaitForRunning(const std::chrono::milliseconds timeout = std::chrono::seconds(5)) const
         {
-            const pid_t pid = mProcess ? mProcess->pid : 0;
+            pid_t pid = 0;
+            {
+                std::shared_lock lock(mProcessMutex);
+                pid = mProcess ? mProcess->pid : 0;
+            }
             if(pid <= 0) return false;
-            const auto start = std::chrono::steady_clock::now();
-            while(std::chrono::steady_clock::now() - start < timeout)
+            return WaitUntil([&]
             {
                 throwIfAnyInternalError();
-
-                if(ProcessIsRunning(pid))
-                    return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            return false;
+                return ProcessIsRunning(pid);
+            }, timeout);
         }
 
         Event WaitFor(EventType type, std::chrono::milliseconds timeout = std::chrono::seconds(5))
@@ -222,7 +239,7 @@ namespace ElfBug::test
             timeout, "WaitForException timeout");
         }
 
-        Event WaitForBreakpointAt(ptr addr, const std::chrono::milliseconds timeout = std::chrono::seconds(5))
+        Event WaitForBreakpointAt(uint64_t addr, const std::chrono::milliseconds timeout = std::chrono::seconds(5))
         {
             return waitForPredicate(
             [addr](const Event & e) { return e.type == EventType::Breakpoint && e.address == addr; },
@@ -230,7 +247,7 @@ namespace ElfBug::test
         }
 
     protected:
-        void cbCreateProcess(const pid_t pid, const ptr entryPoint) override
+        void cbCreateProcess(const pid_t pid, const uint64_t entryPoint) override
         {
             mTargetPid.store(pid);
             push({EventType::CreateProcess, {}, pid, 0, entryPoint, 0, {}});
@@ -268,14 +285,14 @@ namespace ElfBug::test
         void cbBreakpoint(const BreakpointInfo & info) override
         {
             push({EventType::Breakpoint, {}, mThread ? mThread->tid : 0, 0, info.address, 0, {},
-                  mThread ? mThread->registers.Gip() : 0
+                  mThread ? mThread->regs.rip : 0
                  });
         }
 
         void cbStep() override
         {
             push({EventType::Step, {}, mThread ? mThread->tid : 0, 0, 0, 0, {},
-                  mThread ? mThread->registers.Gip() : 0
+                  mThread ? mThread->regs.rip : 0
                  });
         }
 
@@ -284,11 +301,18 @@ namespace ElfBug::test
             push({EventType::Paused, {}, 0, 0, 0, 0, {}});
         }
 
-        void cbException(const int signal, const ptr address) override
+        void cbException(const int signal, const uint64_t address) override
         {
             push({EventType::Exception, {}, mThread ? mThread->tid : 0, 0, address, signal, {},
-                  mThread ? mThread->registers.Gip() : 0
+                  mThread ? mThread->regs.rip : 0
                  });
+        }
+
+        void cbSignalFiltered(const int signal, const pid_t tid, const bool passed) override
+        {
+            if(mOnSignalFiltered)
+                mOnSignalFiltered(tid);
+            push({EventType::SignalFiltered, {}, tid, 0, 0, signal, {}, 0, passed});
         }
 
         void cbInternalError(const std::string & error) override
@@ -350,6 +374,14 @@ namespace ElfBug::test
                     throwInternalError(e);
         }
 
+        void throwIfUnconsumedInternalError() const
+        {
+            std::lock_guard lock(mMutex);
+            for(std::size_t i = mConsumedUpto; i < mEvents.size(); ++i)
+                if(mEvents[i].type == EventType::InternalError)
+                    throwInternalError(mEvents[i]);
+        }
+
         template<typename Pred>
         Event waitForPredicate(Pred pred, const std::chrono::milliseconds timeout, const char* timeoutMessage)
         {
@@ -401,15 +433,48 @@ namespace ElfBug::test
         std::function<void()> mOnAttachBreakpoint;
         std::function<void()> mOnExec;
         std::function<void()> mOnDetach;
+        std::function<void(pid_t)> mOnSignalFiltered;
         std::atomic<pid_t> mTargetPid{0};
+    };
+
+    // Kills and reaps a child the debugger has let go of, even when an assertion fails first.
+    class ProcessReaper
+    {
+    public:
+        explicit ProcessReaper(const pid_t pid)
+            : mPid(pid)
+        {
+        }
+
+        ~ProcessReaper()
+        {
+            kill(mPid, SIGKILL);
+            int status = 0;
+            waitpid(mPid, &status, __WALL);
+        }
+
+        ProcessReaper(const ProcessReaper &) = delete;
+        ProcessReaper & operator=(const ProcessReaper &) = delete;
+
+    private:
+        pid_t mPid;
     };
 
     // Forked by the test, so yama ptrace_scope=1 allows attaching.
     class UntracedProcess
     {
     public:
-        explicit UntracedProcess(const std::string & path)
+        // extraEnvironment entries ("NAME=value") take precedence over the inherited ones.
+        explicit UntracedProcess(const std::string & path, std::vector<std::string> extraEnvironment = {})
         {
+            for(char** entry = environ; *entry; ++entry)
+                extraEnvironment.emplace_back(*entry);
+            std::vector<char*> envp;
+            for(auto & entry : extraEnvironment)
+                envp.push_back(entry.data());
+            envp.push_back(nullptr);
+            char* const argv[] = {const_cast<char*>(path.c_str()), nullptr};
+
             const pid_t parent = getpid();
             pid = fork();
             if(pid == 0)
@@ -417,7 +482,7 @@ namespace ElfBug::test
                 prctl(PR_SET_PDEATHSIG, SIGKILL);
                 if(getppid() != parent)
                     _exit(127);
-                execl(path.c_str(), path.c_str(), nullptr);
+                execve(path.c_str(), argv, envp.data());
                 _exit(127);
             }
         }
@@ -448,15 +513,11 @@ namespace ElfBug::test
         [[nodiscard]] bool WaitForThreads(const std::size_t count,
                                           const std::chrono::milliseconds timeout = std::chrono::seconds(5)) const
         {
-            const auto start = std::chrono::steady_clock::now();
-            while(std::chrono::steady_clock::now() - start < timeout)
+            return WaitUntil([&]
             {
                 std::vector<pid_t> tids;
-                if(ReadTaskList(pid, tids) && tids.size() >= count)
-                    return true;
-                std::this_thread::sleep_for(std::chrono::milliseconds(1));
-            }
-            return false;
+                return ReadTaskList(pid, tids) && tids.size() >= count;
+            }, timeout);
         }
 
         pid_t pid = -1;
