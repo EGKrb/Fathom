@@ -30,9 +30,8 @@
 #include "common.h"
 #include "emucmds.h"
 #include "toolcmds.h"
-#include "hvkdpanel.h"
+#include "extracmdsgui.h"
 #include "ttmodel.h"
-#include "ttpanel.h"
 
 #include <string>
 #include <vector>
@@ -766,22 +765,44 @@ extern "C" __declspec(dllexport) void plugstop()
 
 extern "C" __declspec(dllexport) void plugsetup(PLUG_SETUPSTRUCT*)
 {
-#ifdef EXTRACMDS_GUI
-    // Dockable "HvKdFusion" tab (built only when Qt5 was available at configure time). plugsetup runs
-    // on the GUI thread, so the widget can be created here and handed to x64dbg.
+    // The tabs are in ExtraCmdsGui.dll, next to the plugin (x64, built with Qt; see extracmdsgui.h): this
+    // plugin does not import Qt, so that headless.exe loads it. Under headless.exe there are no tabs.
+    if(BridgeIsHeadless())
+        return;
+    HMODULE self = nullptr;
+    wchar_t path[MAX_PATH] = L"";
+    if(!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(&plugsetup), &self) ||
+            !GetModuleFileNameW(self, path, _countof(path)))
+        return;
+    std::wstring dll = path;
+    dll = dll.substr(0, dll.find_last_of(L"\\/") + 1) + EXTRACMDS_GUI_DLL;
+    if(GetFileAttributesW(dll.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return; // the 32-bit plugin, or a build without Qt: commands only
+    HMODULE gui = LoadLibraryW(dll.c_str());
+    if(!gui)
+    {
+        _plugin_logprintf(LOG_PREFIX "%s not loaded (error %lu): no HvKdFusion and Time Travel tabs\n",
+                          Utf16ToUtf8(EXTRACMDS_GUI_DLL).c_str(), GetLastError());
+        return;
+    }
+    auto createHvKd = reinterpret_cast<ExtraCmdsGuiCreateHvKdPanelFn>(GetProcAddress(gui, EXTRACMDS_GUI_CREATE_HVKD));
+    auto createTimeTravel = reinterpret_cast<ExtraCmdsGuiCreateTimeTravelPanelFn>(GetProcAddress(gui, EXTRACMDS_GUI_CREATE_TIME_TRAVEL));
+
+    // Dockable "HvKdFusion" tab. plugsetup runs on the GUI thread, so the widget can be created here and
+    // handed to x64dbg.
     HvKdContext context;
     context.python = FindPython();
     context.folder = HvKdFusionDir();
     context.launch = [](const std::wstring & arguments) { LaunchHvKd(arguments); };
-    if(QWidget* panel = CreateHvKdPanel(context))
+    if(void* panel = createHvKd ? createHvKd(&context) : nullptr)
         GuiAddQWidgetTab(panel);
     else
         _plugin_logputs(LOG_PREFIX "HvKdFusion GUI tab not added (hvkdfusion folder not found)");
     // "Time Travel" tab: navigates the trace of TtModel, shared with the tt.* commands
-    if(QWidget* timeTravel = CreateTimeTravelPanel())
+    if(void* timeTravel = createTimeTravel ? createTimeTravel() : nullptr)
     {
         GuiAddQWidgetTab(timeTravel);
         gTimeTravelTab = timeTravel;
     }
-#endif
 }

@@ -15,7 +15,19 @@
 #include <string>
 #include <vector>
 
-class TtModel
+// One model in the process: ExtraCmds exports it, the tabs of ExtraCmdsGui.dll import it (extracmdsgui.h)
+#if defined(EXTRACMDS_BUILD)
+#define TTMODEL_API __declspec(dllexport)
+#elif defined(EXTRACMDS_GUI_BUILD)
+#define TTMODEL_API __declspec(dllimport)
+#else
+#define TTMODEL_API
+#endif
+
+#pragma warning(push)
+#pragma warning(disable : 4251) // the standard library members: both modules are built together, with the same CRT
+
+class TTMODEL_API TtModel
 {
 public:
     static TtModel & Get();
@@ -93,3 +105,5 @@ private:
     uint32_t mThread = 0;
     std::vector<std::function<void()>> mListeners;
 };
+
+#pragma warning(pop)

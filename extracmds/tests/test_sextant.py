@@ -11,7 +11,7 @@ has run; the main module is mapped, at an address that is not its image base whe
 Sextant is found in ..\\sextant\\dist\\pyinstaller\\Sextant (its portable build, extracted from the release's
 sextant-<version>-portable.zip, or built by its packaging\\make_setup.ps1); its projects go to db\\sextant\\.
 
-Usage: py extracmds/tests/test_sextant.py --bin bin/x64 --plugin extracmds/build-x64-noqt/ExtraCmds.dp64
+Usage: py extracmds/tests/test_sextant.py --bin bin/x64 --plugin extracmds/build-x64/ExtraCmds.dp64
        py extracmds/tests/test_sextant.py --bin bin/x32 --plugin extracmds/build-x32/ExtraCmds.dp32
 """
 from __future__ import annotations

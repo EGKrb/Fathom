@@ -11,7 +11,7 @@ encrypted with a one-byte XOR, a stub in a new .toy section that decrypts it and
 data/die/toypacker32.exe (x86) and toypacker64.exe (x64) are those samples, built once (the OEP below is theirs).
 DiE-Helper is found in ..\\die-helper\\release\\die_win64_qt6 (the submodule's build) or die\\ in a release.
 
-Usage: py extracmds/tests/test_die.py --bin bin/x64 --plugin extracmds/build-x64-noqt/ExtraCmds.dp64
+Usage: py extracmds/tests/test_die.py --bin bin/x64 --plugin extracmds/build-x64/ExtraCmds.dp64
        py extracmds/tests/test_die.py --bin bin/x32 --plugin extracmds/build-x32/ExtraCmds.dp32
 """
 from __future__ import annotations

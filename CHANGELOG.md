@@ -14,6 +14,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   Sextant, DiE, hvkd, emu.*, vmpeel.*, miasm.*, pybridge) on x64 and x32; the `Release smoke test` workflow runs
   it on every published release.
 
+### Fixed
+- `headless.exe` x64 had none of ExtraCmds' commands (`emu.*`, `tt.*`, `novmp`, `vmpeel.*`, `sextant.*`, `die.*`,
+  `revng.*`, `remill.*`, `hvkd`...): the 64-bit plugin linked Qt for its tabs, and x64dbg's plugin loader does not
+  load a plugin that imports Qt's GUI modules in headless mode. The HvKdFusion and Time Travel tabs are now in
+  `ExtraCmdsGui.dll`, next to the plugin, loaded only under the GUI; the Time Travel tab still shares the tt.*
+  commands' model (exported by ExtraCmds).
+
 ### Changed
 - Merged x64dbg `development` of 2026-12-05.
 - CI: the macOS cross build is a workflow of its own (`Cross (macOS)`), its runners being short of capacity.

@@ -11,7 +11,7 @@ headless.exe, on VMProtect samples of vmpeel's tests (the vmpeel submodule), sto
 vmpeel is found in ..\\vmpeel (the submodule, its dist\\ built or copied from a release) and runs with
 vmpeel\\.venv's Python (else the PATH's; vmpeel.setup installs its packages).
 
-Usage: py extracmds/tests/test_vmpeel.py --bin bin/x64 --plugin extracmds/build-x64-noqt/ExtraCmds.dp64
+Usage: py extracmds/tests/test_vmpeel.py --bin bin/x64 --plugin extracmds/build-x64/ExtraCmds.dp64
        py extracmds/tests/test_vmpeel.py --bin bin/x32 --plugin extracmds/build-x32/ExtraCmds.dp32
 """
 from __future__ import annotations

@@ -6,7 +6,7 @@ Builds the release archives of this fork from an existing build.
 Prerequisites (see README.md, "Compiler"):
   - bin\x64 and bin\x32 built (cmake --build build64 / build32)
   - pybridge\build-x64\pybridge.dp64 and pybridge\build-x32\pybridge.dp32 built
-  - extracmds\build-x64\ExtraCmds.dp64 and extracmds\build-x32\ExtraCmds.dp32 built
+  - extracmds\build-x64\ExtraCmds.dp64, ExtraCmdsGui.dll (its tabs, Qt) and extracmds\build-x32\ExtraCmds.dp32 built
   - triton\build-x64\Triton.dp64 and triton\build-x32\Triton.dp32 built (triton\build.ps1)
   - decompiler\build-x64\Decompiler.dp64 and decompiler\build-x32\Decompiler.dp32 built (decompiler\build.ps1)
   - novmp\build\NoVmp.exe, vtildump.exe and novmp\build32\NoVmp32.exe, vtildump32.exe built (novmp\build.ps1)
@@ -50,7 +50,7 @@ function Invoke-Download([string] $Url, [string] $File) {
 $required = @(
     'bin\x64\x64dbg.exe', 'bin\x64\headless.exe', 'bin\x32\x32dbg.exe', 'bin\x32\headless.exe', 'bin\Fathom.exe',
     'pybridge\build-x64\pybridge.dp64', 'pybridge\build-x32\pybridge.dp32',
-    'extracmds\build-x64\ExtraCmds.dp64', 'extracmds\build-x32\ExtraCmds.dp32',
+    'extracmds\build-x64\ExtraCmds.dp64', 'extracmds\build-x64\ExtraCmdsGui.dll', 'extracmds\build-x32\ExtraCmds.dp32',
     'triton\build-x64\Triton.dp64', 'triton\build-x32\Triton.dp32',
     'decompiler\build-x64\Decompiler.dp64', 'decompiler\build-x32\Decompiler.dp32',
     'novmp\build\NoVmp.exe', 'novmp\build\vtildump.exe', 'novmp\build32\NoVmp32.exe', 'novmp\build32\vtildump32.exe',
@@ -89,7 +89,8 @@ $main = Join-Path $package 'release'
 & (Join-Path $root 'plugins\install-plugins.ps1') -X64dbgDir $main -Plugins ScyllaHide, xAnalyzer, 'PE-sieve' -Force
 Copy-Item (Join-Path $root 'pybridge\build-x64\pybridge.dp64') (Join-Path $main 'x64\plugins')
 Copy-Item (Join-Path $root 'pybridge\build-x32\pybridge.dp32') (Join-Path $main 'x32\plugins')
-Copy-Item (Join-Path $root 'extracmds\build-x64\ExtraCmds.dp64') (Join-Path $main 'x64\plugins')
+# ExtraCmds without Qt (headless.exe loads it) and its tabs, HvKdFusion and Time Travel, in ExtraCmdsGui.dll (x64 GUI)
+Copy-Item (Join-Path $root 'extracmds\build-x64\ExtraCmds.dp64'), (Join-Path $root 'extracmds\build-x64\ExtraCmdsGui.dll') (Join-Path $main 'x64\plugins')
 Copy-Item (Join-Path $root 'extracmds\build-x32\ExtraCmds.dp32') (Join-Path $main 'x32\plugins')
 # Triton (symbolic execution, taint analysis: sym.* commands) and Z3, which it loads from its own folder
 Copy-Item (Join-Path $root 'triton\build-x64\Triton.dp64'), (Join-Path $root 'triton\build-x64\libz3.dll') (Join-Path $main 'x64\plugins')

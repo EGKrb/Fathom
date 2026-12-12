@@ -14,7 +14,7 @@ Triton plugin (triton/tests/target.c):
 6. revng.decompile on mba (rev.ng built for Windows, revng/dist): the module read from memory, analyzed by
    rev.ng, the function decompiled to C (it computes (x & y) * 2 + (x ^ y)).
 
-Usage: py extracmds/tests/test_tools.py --bin bin/x64 --plugin extracmds/build-x64-noqt/ExtraCmds.dp64
+Usage: py extracmds/tests/test_tools.py --bin bin/x64 --plugin extracmds/build-x64/ExtraCmds.dp64
        --target triton/build-x64/triton_target.exe [--python <python with angr>]
 """
 from __future__ import annotations

@@ -314,7 +314,7 @@ What the format stores:
 
 ### Time Travel tab (GUI)
 
-The 64-bit ExtraCmds plugin built with Qt adds a **Time Travel** tab:
+The 64-bit ExtraCmds plugin adds a **Time Travel** tab (in `ExtraCmdsGui.dll`, next to it, built with Qt):
 
 - **Open a trace…** — a `.ftt`, or a `.trace64` / `.trace32` recorded by x64dbg (converted on the fly with every register);
 - **per-thread timelines**: one lane per thread, the red line is the position; click a lane to see **that thread at that instant**;
@@ -329,7 +329,7 @@ Nothing touches the debugged process: the tab only reads the trace.
 
 ### Commands
 
-The same navigation in scripts and `headless.exe` (ExtraCmds, also in the 32-bit and Qt-less builds); the tab follows the commands. `$result` is set to the position (or to the value read).
+The same navigation in scripts and `headless.exe` (ExtraCmds, x64 and x32: the plugin itself does not use Qt); the tab follows the commands. `$result` is set to the position (or to the value read).
 
 | Command | Effect |
 |---|---|
@@ -669,14 +669,14 @@ Memory operations on a VM need administrator rights: `hvkd` asks for elevation (
 
 ### HvKdFusion tab (GUI)
 
-When ExtraCmds is built with Qt (the default for the 64-bit plugin, see [Building](#building-it-yourself)), it adds a dockable **HvKdFusion** tab (View menu / tab bar) — no command typing needed:
+When ExtraCmds' tabs are built (`ExtraCmdsGui.dll`, with Qt: the default for the 64-bit plugin, see [Building](#building-it-yourself)), it adds a dockable **HvKdFusion** tab (View menu / tab bar) — no command typing needed:
 
 - **VM selector** + **Refresh**, and **Open a dump…** to target a crash dump / raw image instead of a live VM;
 - a **component-readiness panel** (green/amber/red dots, the `check` table) with the usable features and a **Setup** button;
 - a sortable **process table** (`ps`); selecting a process fills **Modules / VADs / Handles** tabs (`lm` / `!vad` / `!handle`) for it;
 - **Dump / Debug / Mount** buttons acting on the selected VM (elevation prompt when needed).
 
-The tab drives the same Python tools through their JSON output; it never blocks x64dbg (every call is asynchronous). Still 64-bit only and commands-only when built without Qt.
+The tab drives the same Python tools through their JSON output; it never blocks x64dbg (every call is asynchronous). 64-bit only; without `ExtraCmdsGui.dll`, and in `headless.exe`, the commands remain.
 
 ---
 
@@ -744,7 +744,7 @@ cmake -B build-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DX64DBG_SDK=<pluginsdk f
 cmake --build build-x64
 ```
 
-By default the plugins use the `pluginsdk` of an x64dbg installed via winget; otherwise, point to one from a release (`-DX64DBG_SDK=...\pluginsdk`). For ExtraCmds, `-DCMAKE_PREFIX_PATH=<repo>\build64\_deps\qt5-src` (x64dbg's own Qt 5.12.12, present after the 64-bit build) enables the dockable **HvKdFusion tab**; without it, or for the 32-bit plugin, ExtraCmds builds commands-only.
+By default the plugins use the `pluginsdk` of an x64dbg installed via winget; otherwise, point to one from a release (`-DX64DBG_SDK=...\pluginsdk`). For ExtraCmds, `-DCMAKE_PREFIX_PATH=<repo>\build64\_deps\qt5-src` (x64dbg's own Qt 5.12.12, present after the 64-bit build) also builds `ExtraCmdsGui.dll`, its **HvKdFusion** and **Time Travel** tabs, loaded by the plugin under the GUI only (ExtraCmds.dp64 does not link Qt, so that `headless.exe` loads it); without it, or for the 32-bit plugin, ExtraCmds builds commands-only.
 
 ```powershell
 # Dump viewer ("x64 Native Tools" terminal, after the 64-bit build whose Qt it reuses)

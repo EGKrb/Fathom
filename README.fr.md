@@ -275,7 +275,7 @@ Ce que le format enregistre :
 
 ### Onglet Time Travel (GUI)
 
-Le plugin ExtraCmds 64 bits compilé avec Qt ajoute un onglet **Time Travel** :
+Le plugin ExtraCmds 64 bits ajoute un onglet **Time Travel** (dans `ExtraCmdsGui.dll`, à côté de lui, compilée avec Qt) :
 
 - **Ouvrir une trace…** : un `.ftt`, ou une `.trace64` / `.trace32` enregistrée par x64dbg (convertie à la volée avec tous les registres) ;
 - **chronologies par thread** : une piste par thread, la ligne rouge est la position ; un clic sur une piste montre **ce thread à cet instant** ;
@@ -290,7 +290,7 @@ Rien ne touche au processus débogué : l'onglet ne fait que lire la trace.
 
 ### Commandes
 
-La même navigation dans les scripts et `headless.exe` (ExtraCmds, aussi en 32 bits et sans Qt) ; l'onglet suit les commandes. `$result` reçoit la position (ou la valeur lue).
+La même navigation dans les scripts et `headless.exe` (ExtraCmds, x64 et x32 : le plugin lui-même n'utilise pas Qt) ; l'onglet suit les commandes. `$result` reçoit la position (ou la valeur lue).
 
 | Commande | Effet |
 |---|---|
@@ -630,14 +630,14 @@ Les opérations mémoire sur une VM exigent les droits administrateur : `hvkd` d
 
 ### Onglet HvKdFusion (GUI)
 
-Quand ExtraCmds est compilé avec Qt (par défaut pour le plugin 64 bits, voir [Compilation](#compiler-soi-même)), il ajoute un onglet dockable **HvKdFusion** (menu Affichage / barre d'onglets), sans rien à taper :
+Quand les onglets d'ExtraCmds sont compilés (`ExtraCmdsGui.dll`, avec Qt : par défaut pour le plugin 64 bits, voir [Compilation](#compiler-soi-même)), il ajoute un onglet dockable **HvKdFusion** (menu Affichage / barre d'onglets), sans rien à taper :
 
 - un **sélecteur de VM** + **Rafraîchir**, et **Ouvrir un dump…** pour cibler un crash dump / une image brute plutôt qu'une VM live ;
 - un **panneau d'état** des composants (pastilles vert/orange/rouge, le tableau `check`) avec les fonctionnalités disponibles et un bouton **Setup** ;
 - un **tableau de processus** triable (`ps`) ; sélectionner un processus remplit les onglets **Modules / VAD / Handles** (`lm` / `!vad` / `!handle`) ;
 - des boutons **Dump / Debug / Monter** qui agissent sur la VM sélectionnée (élévation demandée au besoin).
 
-L'onglet pilote les mêmes outils Python via leur sortie JSON et ne bloque jamais x64dbg (tous les appels sont asynchrones). 64 bits uniquement ; sans Qt, le plugin reste en lignes de commande seules.
+L'onglet pilote les mêmes outils Python via leur sortie JSON et ne bloque jamais x64dbg (tous les appels sont asynchrones). 64 bits uniquement ; sans `ExtraCmdsGui.dll`, et dans `headless.exe`, les commandes restent.
 
 ---
 
@@ -705,7 +705,7 @@ cmake -B build-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DX64DBG_SDK=<dossier plu
 cmake --build build-x64
 ```
 
-Par défaut, les plugins utilisent le `pluginsdk` d'un x64dbg installé avec winget ; sinon, indiquez celui d'une release (`-DX64DBG_SDK=...\pluginsdk`). Pour ExtraCmds, `-DCMAKE_PREFIX_PATH=<dépôt>\build64\_deps\qt5-src` (le Qt 5.12.12 d'x64dbg, présent après le build 64 bits) active l'**onglet HvKdFusion** ; sans lui, ou en 32 bits, ExtraCmds se compile en lignes de commande seules.
+Par défaut, les plugins utilisent le `pluginsdk` d'un x64dbg installé avec winget ; sinon, indiquez celui d'une release (`-DX64DBG_SDK=...\pluginsdk`). Pour ExtraCmds, `-DCMAKE_PREFIX_PATH=<dépôt>\build64\_deps\qt5-src` (le Qt 5.12.12 d'x64dbg, présent après le build 64 bits) compile aussi `ExtraCmdsGui.dll`, ses onglets **HvKdFusion** et **Time Travel**, que le plugin ne charge que sous l'interface graphique (ExtraCmds.dp64 ne lie pas Qt, pour que `headless.exe` le charge) ; sans lui, ou en 32 bits, ExtraCmds se compile en lignes de commande seules.
 
 ```powershell
 # Visualiseur de dumps (terminal « x64 Native Tools », après la compilation 64 bits dont il réutilise Qt)

@@ -22,7 +22,7 @@ shaders of Direct3D 11, a mesh of 20000 triangles and Direct3D 12. The images of
 
 Needs Python with the emulator's packages (emulator/requirements.txt) on the PATH.
 
-Usage: py extracmds/tests/test_emulator.py --bin bin/x64 --plugin extracmds/build-x64-noqt/ExtraCmds.dp64
+Usage: py extracmds/tests/test_emulator.py --bin bin/x64 --plugin extracmds/build-x64/ExtraCmds.dp64
 """
 from __future__ import annotations
 
@@ -109,7 +109,7 @@ def check_images(log: str) -> bool:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, help="bin/x64 or bin/x32 of the Fathom build")
-    parser.add_argument("--plugin", required=True, help="ExtraCmds.dp64/.dp32 built without Qt")
+    parser.add_argument("--plugin", required=True, help="extracmds/build-x64/ExtraCmds.dp64 or build-x32/ExtraCmds.dp32")
     args = parser.parse_args()
     bindir = Path(args.bin).resolve()
     plugin = Path(args.plugin).resolve()

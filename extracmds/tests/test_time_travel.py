@@ -7,7 +7,7 @@
    searches of an execution and of a write;
 3. runs it with the commands-only ExtraCmds plugin (headless.exe skips Qt plugins).
 
-Usage: py extracmds/tests/test_time_travel.py --bin bin/x64 --plugin extracmds/build-x64-noqt/ExtraCmds.dp64
+Usage: py extracmds/tests/test_time_travel.py --bin bin/x64 --plugin extracmds/build-x64/ExtraCmds.dp64
 """
 from __future__ import annotations
 
@@ -41,7 +41,7 @@ def run_headless(bindir: Path, script: str, plugin: Path | None, name: str) -> t
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--bin", required=True, help="bin/x64 or bin/x32 of the Fathom build")
-    parser.add_argument("--plugin", required=True, help="ExtraCmds.dp64/.dp32 built without Qt")
+    parser.add_argument("--plugin", required=True, help="extracmds/build-x64/ExtraCmds.dp64 or build-x32/ExtraCmds.dp32")
     args = parser.parse_args()
     bindir = Path(args.bin).resolve()
     plugin = Path(args.plugin).resolve()
