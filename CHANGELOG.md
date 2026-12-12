@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Changed
+- `LICENSE` is the GPL-3.0 text as published by the FSF, so GitHub recognizes it. x64dbg's permission for
+  plugins, which x64dbg writes into its copy of the license text, is in [`PLUGIN-EXCEPTION.md`](PLUGIN-EXCEPTION.md)
+  as an additional permission (section 7), unchanged; a release ships it in `licenses\`.
+
+### Removed
+- The one-off publishing scripts and release notes of the 2026.10 releases of the x64dbg fork
+  (`tools/publish-release-2026.10.*.ps1`, `tools/RELEASE_NOTES_2026.10.*.md`); the notes are on
+  [EGKrb/x64dbg's releases](https://github.com/EGKrb/x64dbg/releases).
+
 ## [1.14.1] - 2026-12-12
 
 ### Added

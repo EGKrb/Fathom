@@ -834,9 +834,12 @@ tools/
   fathom-installer.nsi               NSIS installer script
   build-minidump-viewer.ps1          dump viewer build (src/cross/minidump)
   LISEZMOI.md                        quick start shipped in the archive
+  smoke-test.py                      smoke test of a release (headless.exe, every plugin and tool)
+  upstream-drift.sh                  weekly check of the gap with upstream x64dbg (CI)
+  LGPL-3.0.txt                       Qt's license, shipped with DiE-Helper
 src/launcher/fathom.rc, fathom.ico   Fathom launcher icon
 src/fathom-logo.png                  Fathom logo (README header)
-NOTICE, CHANGELOG.md, CODE_OF_CONDUCT.md   project / legal files
+NOTICE, PLUGIN-EXCEPTION.md, CHANGELOG.md, CODE_OF_CONDUCT.md   project / legal files
 README.x64dbg.md                     official x64dbg README
 README.fr.md                         this README in French
 ```
@@ -845,7 +848,7 @@ README.fr.md                         this README in French
 
 ## Licenses and credits
 
-- **x64dbg** and **Fathom**: [GPL-3.0](LICENSE). Source for each release: the commit listed in `commithash.txt`. See [NOTICE](NOTICE) for the modifications and third-party licenses.
+- **x64dbg** and **Fathom**: [GPL-3.0](LICENSE), with x64dbg's [plugin exception](PLUGIN-EXCEPTION.md) (closed-source plugins allowed). Source for each release: the commit listed in `commithash.txt`. See [NOTICE](NOTICE) for the modifications and third-party licenses.
 - **ScyllaHide**: GPL-3.0 — <https://github.com/x64dbg/ScyllaHide> (v1.4 source: tag `v1.4`).
 - **xAnalyzer**: MIT — <https://github.com/ThunderCls/xAnalyzer>, by ThunderCls.
 - **OllyDumpEx**: freeware by Low Priority — <https://low-priority.appspot.com/ollydumpex/>, not redistributed.

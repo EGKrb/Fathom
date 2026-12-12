@@ -795,6 +795,10 @@ tools/
   fathom-installer.nsi               script d'installation NSIS
   build-minidump-viewer.ps1          compilation du visualiseur de dumps (src/cross/minidump)
   LISEZMOI.md                        démarrage rapide inclus dans l'archive
+  smoke-test.py                      test de fumée d'une release (headless.exe, chaque plugin et outil)
+  upstream-drift.sh                  contrôle hebdomadaire de l'écart avec x64dbg en amont (CI)
+  LGPL-3.0.txt                       licence de Qt, livrée avec DiE-Helper
+NOTICE, PLUGIN-EXCEPTION.md, CHANGELOG.md   fichiers du projet / juridiques
 README.x64dbg.md                     README officiel d'x64dbg
 ```
 
@@ -802,7 +806,7 @@ README.x64dbg.md                     README officiel d'x64dbg
 
 ## Licences et crédits
 
-- **x64dbg** et **Fathom** : [GPL-3.0](LICENSE). Code source de chaque release : le commit indiqué dans `commithash.txt`.
+- **x64dbg** et **Fathom** : [GPL-3.0](LICENSE), avec l'[exception pour les plugins](PLUGIN-EXCEPTION.md) d'x64dbg (plugins à sources fermées autorisés). Code source de chaque release : le commit indiqué dans `commithash.txt`.
 - **ScyllaHide** : GPL-3.0 — <https://github.com/x64dbg/ScyllaHide> (source de la v1.4 : tag `v1.4`).
 - **xAnalyzer** : MIT — <https://github.com/ThunderCls/xAnalyzer>, par ThunderCls.
 - **OllyDumpEx** : freeware de Low Priority — <https://low-priority.appspot.com/ollydumpex/>, non redistribué.

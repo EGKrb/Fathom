@@ -6,9 +6,10 @@ Copyright (C) the x64dbg contributors, licensed under the GNU General Public
 License version 3 or later (GPL-3.0-or-later).
 
 Fathom is distributed under the same license (GPL-3.0-or-later); see the LICENSE
-file. Fathom is NOT affiliated with or endorsed by the x64dbg project. The name
-"Fathom" and its logo identify this distribution; the underlying debugger engine
-is x64dbg and is credited as such throughout (README, the About dialog, here).
+file, and PLUGIN-EXCEPTION.md for x64dbg's permission for plugins. Fathom is NOT
+affiliated with or endorsed by the x64dbg project. The name "Fathom" and its logo
+identify this distribution; the underlying debugger engine is x64dbg and is
+credited as such throughout (README, the About dialog, here).
 
 ----------------------------------------------------------------------
 Modifications in Fathom relative to upstream x64dbg

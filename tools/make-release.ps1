@@ -180,6 +180,7 @@ Remove-Item -Recurse -Force $vmpeelStage
 $licenses = Join-Path $main 'licenses'
 New-Item -ItemType Directory -Force $licenses | Out-Null
 Copy-Item (Join-Path $root 'LICENSE') (Join-Path $licenses 'x64dbg-LICENSE.txt')
+Copy-Item (Join-Path $root 'PLUGIN-EXCEPTION.md') (Join-Path $licenses 'x64dbg-PLUGIN-EXCEPTION.md')
 Invoke-Download 'https://raw.githubusercontent.com/x64dbg/ScyllaHide/master/LICENSE' (Join-Path $licenses 'ScyllaHide-LICENSE.txt')
 Invoke-Download 'https://raw.githubusercontent.com/ThunderCls/xAnalyzer/master/LICENSE' (Join-Path $licenses 'xAnalyzer-LICENSE.txt')
 Copy-Item (Join-Path $root 'plugins\THIRD-PARTY.md') $licenses
