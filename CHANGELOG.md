@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.14.1] - 2026-12-12
+
 ### Added
 - `tools/smoke-test.py`: a smoke test of a release, a folder or the published zips with their optional archives —
   one headless.exe session per command family (decompile, sym.*, TraceExport / tt.*, novmp, remill, rev.ng,
@@ -631,6 +633,7 @@ First release under the Fathom name.
 Fathom is a modified distribution of x64dbg; see [NOTICE](NOTICE) and
 [CONTRIBUTING](CONTRIBUTING.md).
 
+[1.14.1]: https://github.com/EGKrb/Fathom/releases/tag/v1.14.1
 [1.11.1]: https://github.com/EGKrb/Fathom/releases/tag/v1.11.1
 [1.11.0]: https://github.com/EGKrb/Fathom/releases/tag/v1.11.0
 [1.10.0]: https://github.com/EGKrb/Fathom/releases/tag/v1.10.0
