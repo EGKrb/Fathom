@@ -1,0 +1,37 @@
+name: Upstream drift
+
+# Every Monday: how far is Fathom behind x64dbg's development branch? Past 20 commits or 21 days, an issue
+# labelled upstream-sync lists what is missing (updated weekly, closed once merged). See tools/upstream-drift.sh.
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Only print the issue, do not open or update it"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  drift:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout (the history of commits, the script only)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          filter: tree:0
+          sparse-checkout: tools
+          ref: main
+
+      - name: Compare with x64dbg development
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+        run: bash tools/upstream-drift.sh
