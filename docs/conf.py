@@ -89,7 +89,8 @@ language = None
 # List of patterns, relative to source directory, that match files and
 # directories to ignore when looking for source files.
 # This patterns also effect to html_static_path and html_extra_path
-exclude_patterns = ['_build*', 'Thumbs.db', '.DS_Store', 'README.md', '.git', 'python-2.7.18.amd64.portable*']
+# Fathom: docs/fathom/ is Fathom's own documentation (GitHub pages, English and French), not x64dbg's help
+exclude_patterns = ['_build*', 'Thumbs.db', '.DS_Store', 'README.md', '.git', 'python-2.7.18.amd64.portable*', 'fathom']
 
 # The reST default role (used for this markup: `text`) to use for all
 # documents.
