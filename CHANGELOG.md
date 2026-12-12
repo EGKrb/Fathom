@@ -12,6 +12,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - `LICENSE` is the GPL-3.0 text as published by the FSF, so GitHub recognizes it. x64dbg's permission for
   plugins, which x64dbg writes into its copy of the license text, is in [`PLUGIN-EXCEPTION.md`](PLUGIN-EXCEPTION.md)
   as an additional permission (section 7), unchanged; a release ships it in `licenses\`.
+- The README is a front page (what Fathom adds, download and install, the demo, the differences from x64dbg,
+  building, licenses: 127 lines instead of 869); the detailed sections are pages of their own in
+  [`docs/fathom/`](docs/fathom/), in English and French (`<page>.fr.md`), listed in its Documentation table.
 
 ### Removed
 - The one-off publishing scripts and release notes of the 2026.10 releases of the x64dbg fork

@@ -27,7 +27,7 @@ Changes to the debugger **core** are generally better sent to [upstream x64dbg](
 
 ## Building
 
-Build instructions (64/32-bit, the plugins, the dump viewer, and the release archives) are in the [README → Building it yourself](README.md#building-it-yourself).
+Build instructions (64/32-bit, the plugins, the dump viewer, and the release archives) are in the [Building](docs/fathom/building.md) page.
 
 ## License
 

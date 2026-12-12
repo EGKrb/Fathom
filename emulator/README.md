@@ -15,7 +15,7 @@ format.
 ## In Fathom
 
 The ExtraCmds plugin saves the debuggee to a minidump when needed (kept until the debuggee runs
-again) and runs the emulator on it; see the "Emulator" section of the [README](../README.md):
+again) and runs the emulator on it; see the [Emulator](../docs/fathom/emulator.md) page:
 
 ```
 emu.call ntdll.RtlComputeCrc32, 0, str:hello, 5     // $result = 0x3610A686
