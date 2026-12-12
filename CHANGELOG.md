@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+### Added
+- `tools/smoke-test.py`: a smoke test of a release, a folder or the published zips with their optional archives —
+  one headless.exe session per command family (decompile, sym.*, TraceExport / tt.*, novmp, remill, rev.ng,
+  Sextant, DiE, hvkd, emu.*, vmpeel.*, miasm.*, pybridge) on x64 and x32; the `Release smoke test` workflow runs
+  it on every published release.
+
+### Changed
+- Merged x64dbg `development` of 2026-12-05.
+- CI: the macOS cross build is a workflow of its own (`Cross (macOS)`), its runners being short of capacity.
+
 ## [1.14.0] - 2026-12-09
 
 ### Added

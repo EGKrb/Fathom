@@ -756,6 +756,7 @@ By default the plugins use the `pluginsdk` of an x64dbg installed via winget; ot
 py src\tests\run.py --arch x64                       # test suite (including trace_export)
 python hvkdfusion\tests\test_servers.py              # wineye MCP/DAP/gdb protocol tests
 .\tools\make-release.ps1 -Version 1.14.0             # release archives into dist\ (stages release\ too)
+py tools\smoke-test.py --release release\release    # smoke test of the release: every command family, x64 and x32
 .\tools\build-installer.ps1 -Version 1.14.0          # dist\Fathom_1.14.0_setup.exe (needs NSIS)
 ```
 

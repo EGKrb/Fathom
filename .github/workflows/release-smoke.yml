@@ -1,0 +1,73 @@
+name: Release smoke test
+
+# Every command family of a published release, in the files that are shipped: the portable zip and its
+# optional archives, downloaded from the release and run by tools/smoke-test.py (headless.exe, x64 and x32).
+# The families that need Python packages (emu.*, vmpeel.*, miasm.*) are skipped: their component tests cover them.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to test (e.g. v1.14.0)"
+        required: true
+
+jobs:
+  smoke:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Checkout (the smoke test and its samples)
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 1
+
+      - name: Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Download the release
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          New-Item -ItemType Directory -Force assets | Out-Null
+          foreach ($suffix in '', '_sextant', '_die', '_revng') {
+            gh release download $env:TAG -R $env:GITHUB_REPOSITORY -D assets -p "Fathom_${version}${suffix}.zip"
+            if ($LASTEXITCODE -ne 0) { throw "Fathom_${version}${suffix}.zip is not in the release $env:TAG" }
+          }
+          gh release download $env:TAG -R $env:GITHUB_REPOSITORY -D assets -p SHA256SUMS.txt
+          Push-Location assets
+          foreach ($line in Get-Content SHA256SUMS.txt) {
+            if (-not $line.Trim()) { continue }
+            $hash, $name = $line.Trim() -split '\s+\*?', 2
+            if (Test-Path $name) {
+              $actual = (Get-FileHash $name -Algorithm SHA256).Hash
+              if ($actual -ne $hash.ToUpper()) { throw "$name does not match SHA256SUMS.txt" }
+              "$name OK"
+            }
+          }
+          Pop-Location
+
+      - name: Smoke test
+        shell: pwsh
+        run: |
+          $version = $env:TAG.TrimStart('v')
+          $zips = '', '_sextant', '_die', '_revng' | ForEach-Object { "assets/Fathom_${version}$_.zip" }
+          python -I tools/smoke-test.py --zip @zips --work smoke `
+            --require core decompiler triton trace novmp remill revng sextant die hvkd pybridge
+
+      - name: Keep the sessions' logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: smoke-logs-${{ env.TAG }}
+          path: |
+            smoke/*/session.log
+            smoke/*/stdout.txt
+            smoke/*/smoke.txt
+          retention-days: 7
