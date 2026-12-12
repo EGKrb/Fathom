@@ -30,8 +30,8 @@ The executables are produced in `bin\x64` and `bin\x32` (Qt and dependencies are
 ::   (cmake -DDIE_BUILD_TRANSLATIONS=OFF without Qt's linguist tools), output die-helper\release\die_win64_qt6
 :: Sextant (the submodule): its portable build, sextant-<version>-portable.zip of its release, extracted into
 ::   sextant\dist\pyinstaller (or built there by its build.ps1 then packaging\make_setup.ps1)
-:: remill (LLVM 17 and its dependencies first: hours): powershell -File remill\build.ps1
-:: rev.ng for Windows (MSYS2; LLVM 16 first: hours): powershell -File revng\build.ps1
+:: remill (the submodule; LLVM 17 and its dependencies first: hours): powershell -File remill\build.ps1
+:: rev.ng for Windows (the submodule; MSYS2; LLVM 16 first: hours): powershell -File revng\build.ps1
 cd pybridge
 cmake -B build-x64 -G Ninja -DCMAKE_BUILD_TYPE=Release -DX64DBG_SDK=<pluginsdk folder>
 cmake --build build-x64
@@ -105,9 +105,9 @@ novmp/                               NoVmp + VTIL (VMProtect devirtualization, x
 vmpeel/                              vmpeel (submodule, github.com/EGKrb/vmpeel): VMProtect devirtualization, peel
 sextant/                             Sextant (submodule, github.com/EGKrb/sextant): disassembler, decompiler, signatures
 die-helper/                          DiE-Helper (submodule, github.com/EGKrb/DiE-Helper): Detect It Easy + packing analysis
-remill/                              remill (Apache-2.0) built for Windows, build.ps1, dist\ (remill-lift)
+remill/                              remill (submodule, github.com/EGKrb/fathom-remill): built for Windows, build.ps1, dist\ (remill-lift)
 binja/                               Binary Ninja plugin (fathom_binja) and its test
-revng/                               rev.ng ported to Windows: third_party/revng (changed), patches/ (QEMU), build.ps1, dist\
+revng/                               rev.ng (submodule, github.com/EGKrb/fathom-revng): ported to Windows, third_party/revng (changed), patches/ (QEMU), build.ps1, dist\
 analysis/                            angr / miasm scripts of the angr.* and miasm.* commands, miasm (GPL-2.0+)
 extracmds/src/toolcmds.cpp           novmp, vmpeel.*, remill.lift, revng.decompile, sextant.*, die.*, binja, angr.*, miasm.*, analysis.setup commands
 emulator/                            emulator (dumpulator, Python)

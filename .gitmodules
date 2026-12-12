@@ -22,3 +22,9 @@
 	path = die-helper
 	url = ../../EGKrb/DiE-Helper
 	branch = helper
+[submodule "remill"]
+	path = remill
+	url = ../../EGKrb/fathom-remill
+[submodule "revng"]
+	path = revng
+	url = ../../EGKrb/fathom-revng

@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 - The README is a front page (what Fathom adds, download and install, the demo, the differences from x64dbg,
   building, licenses: 127 lines instead of 869); the detailed sections are pages of their own in
   [`docs/fathom/`](docs/fathom/), in English and French (`<page>.fr.md`), listed in its Documentation table.
+- `remill/` and `revng/` are submodules: [EGKrb/fathom-remill](https://github.com/EGKrb/fathom-remill) and
+  [EGKrb/fathom-revng](https://github.com/EGKrb/fathom-revng) (new, release 1.0.0: rev.ng for Windows on its own).
+  Their files are the same, byte for byte; remill and rev.ng are developed there, no longer copied out of Fathom.
+  In an existing clone, move `remill/` and `revng/` out of the way before pulling (their ignored `dist/` would block
+  the submodules; put it back into them afterwards), then run `git submodule update --init remill revng`.
 
 ### Removed
 - The one-off publishing scripts and release notes of the 2026.10 releases of the x64dbg fork
