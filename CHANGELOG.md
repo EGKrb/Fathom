@@ -21,6 +21,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
   In an existing clone, move `remill/` and `revng/` out of the way before pulling (their ignored `dist/` would block
   the submodules; put it back into them afterwards), then run `git submodule update --init remill revng`.
 
+### Fixed
+- `novmp`: NoVmp no longer crashes on a packed image. Its search for VM entries read unrelated bytes for a section
+  with no data in the file, and the disassembler was then given a null pointer
+  ([fathom-novmp issue #1](https://github.com/EGKrb/fathom-novmp/issues/1)). It now says that no VM entry was found,
+  and whether the image looks packed.
+
 ### Removed
 - The one-off publishing scripts and release notes of the 2026.10 releases of the x64dbg fork
   (`tools/publish-release-2026.10.*.ps1`, `tools/RELEASE_NOTES_2026.10.*.md`); the notes are on

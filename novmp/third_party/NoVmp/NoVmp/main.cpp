@@ -194,8 +194,11 @@ int main( int argc, const char** argv )
 
 			// Skip if it's not VMENTER
 			//
-			uint8_t* jmp_target_bytes = desc->raw.data() + jmp_rva + scn_jmp->ptr_raw_data - scn_jmp->virtual_address;
-			if ( jmp_target_bytes > &desc->raw.back() ||
+			// Fathom: through rva_to_ptr, a packed image's section has no data in the file (the bytes read for it
+			// were unrelated ones, taken for a VMENTER that then could not be disassembled)
+			//
+			uint8_t* jmp_target_bytes = desc->rva_to_ptr<uint8_t>( jmp_rva );
+			if ( !jmp_target_bytes || desc->raw.data() + desc->raw.size() - jmp_target_bytes < 6 ||
 				 jmp_target_bytes[ 0 ] != 0x68 ||
 				 jmp_target_bytes[ 5 ] != 0xE8 ) continue;
 
@@ -220,6 +223,18 @@ int main( int argc, const char** argv )
 		desc->virt_routines.push_back( vmp::virtual_routine{
 				.jmp_rva = rva,
 		} );
+	}
+
+	// Fathom: say why there is nothing to lift
+	//
+	if ( desc->virt_routines.empty() )
+	{
+		log<CON_RED>( "[*] No VM entry found.\n" );
+		if ( desc->looks_packed() )
+			log<CON_YLW>( "    The image looks packed: an executable section has no data in the file, its code is written at run time.\n"
+						  "    Unpack it first (a dump taken once it runs), then run NoVmp on the result.\n" );
+		else
+			log<CON_YLW>( "    Looked for a jmp / call to \"push imm32; call rel32\" in another executable section (VMProtect 3.0 - 3.5).\n" );
 	}
 
 	// Declare the worker.

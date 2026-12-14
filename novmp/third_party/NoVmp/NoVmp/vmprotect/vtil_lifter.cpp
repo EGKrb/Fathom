@@ -72,7 +72,9 @@ namespace vmp
 					//
 					if ( auto section = vstate->img->rva_to_section( rva ) )
 					{
-						if ( !section->characteristics.mem_write )
+						// Fathom: and has data in the file there (a packed image's may not)
+						//
+						if ( !section->characteristics.mem_write && vstate->img->rva_to_ptr( rva ) )
 						{
 							// Replace with MOV.
 							//

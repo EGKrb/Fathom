@@ -42,8 +42,26 @@ namespace vmp
 		uint64_t get_real_image_base() { return override_image_base ? override_image_base : get_mapped_image_base(); }
 
 		template<typename T = void>
-		T* rva_to_ptr( uint32_t rva ) { return get_pe_header()->rva_to_ptr<T>( rva ); }
+		T* rva_to_ptr( uint32_t rva )
+		{
+			// Fathom: null as well when the file is shorter than its headers say
+			uint8_t* ptr = get_pe_header()->template rva_to_ptr<uint8_t>( rva );
+			return ptr && size_t( ptr - raw.data() ) < raw.size() ? ( T* ) ptr : nullptr;
+		}
 		win::section_header_t* rva_to_section( uint32_t rva ) { return get_pe_header()->rva_to_section( rva ); }
+
+		// Fathom: a packed image: an executable section with no data in the file, its code written there at run time
+		//
+		bool looks_packed()
+		{
+			for ( int i = 0; i < get_nt_headers()->file_header.num_sections; i++ )
+			{
+				win::section_header_t* scn = get_nt_headers()->get_section( i );
+				if ( scn->characteristics.mem_execute && !scn->size_raw_data && scn->virtual_size > 0x1000 )
+					return true;
+			}
+			return false;
+		}
 
 		// List of virtualized routines
 		//

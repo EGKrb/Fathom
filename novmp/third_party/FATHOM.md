@@ -40,6 +40,13 @@ routine's architecture is x86 (it only handled amd64).
   such reloc load in the push block: that is detected and reported (`vtil::logger::error`, caught per VM) instead
   of asserting on a wrong context. `NOVMP_DEBUG_VMENTER=1` dumps the deobfuscated VM-entry stream.
 
+**Packed images** (fathom-novmp issue #1):
+
+- `NoVmp/main.cpp`: the search for VM entries reads a jmp / call target through `rva_to_ptr`, so a section with no data in
+  the file is skipped (unrelated bytes were read for it); says why when no VM entry is found;
+- `NoVmp/vmprotect/deobfuscator.hpp`, `image_desc.hpp`, `vtil_lifter.cpp`: an address with no code in the file is an
+  error, no longer a null pointer given to the disassembler.
+
 **VMProtect 3.0.9 x86 lifted** (from [vmpeel](https://github.com/EGKrb/vmpeel), where these were found on the
 devirtualizeme32 sample: its three VMs now lift and optimize, 1054 VTIL instructions to 247):
 

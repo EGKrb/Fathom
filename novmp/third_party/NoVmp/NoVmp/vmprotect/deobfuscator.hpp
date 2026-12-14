@@ -269,6 +269,7 @@ namespace vmp
 		static std::map<uint32_t, instruction_stream> cache;
 
 		std::lock_guard g( cache_mutex );
+		const uint32_t cache_key = rva_rip;
 		auto& output = cache[ rva_rip ];
 		if ( output.stream.size() ) return output;
 
@@ -280,8 +281,19 @@ namespace vmp
 
 			// Disassemble the instruction
 			//
-			std::vector i1 = vmp::disasm( img->rva_to_ptr( rva_rip ), rva_rip );
-			fassert( !i1.empty() );
+			// Fathom: the address may have no data in the file (packed image, wrong -vms): report it, the
+			// disassembler would read a null pointer. The partial stream must not stay in the cache.
+			//
+			const void* code = img->rva_to_ptr( rva_rip );
+			std::vector<vtil::amd64::instruction> i1;
+			if ( code ) i1 = vmp::disasm( code, rva_rip );
+			if ( i1.empty() )
+			{
+				cache.erase( cache_key );
+				vtil::logger::error( code
+					? "Invalid instruction at RVA 0x%x."
+					: "No code in the file at RVA 0x%x: the image is packed (unpack it first) or the address is wrong.", rva_rip );
+			}
 			vtil::amd64::instruction& instruction = i1[ 0 ];
 			output.stream.push_back( { ++instruction_idx, instruction } );
 
