@@ -154,7 +154,7 @@ class Scheduler:
 
     def advance(self, ticks: int):
         """Advance the virtual clock by ticks (100 ns) and update KUSER_SHARED_DATA."""
-        if ticks <= 0:
+        if ticks <= 0 or getattr(self, "_fathom_frozen", False):
             return
         self.interrupt_time += ticks
         self.system_time += ticks

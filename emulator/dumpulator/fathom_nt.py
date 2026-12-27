@@ -1032,6 +1032,15 @@ def ZwQueryInformationProcess(dp: Dumpulator,
         if ReturnLength != 0:
             ReturnLength.write_ulong(4)
         return STATUS_SUCCESS
+    if klass == PROCESSINFOCLASS.ProcessDebugFlags.value:
+        # a process nobody debugs: PROCESS_DEBUG_INHERIT (1), i.e. NoDebugInherit clear (a debugger
+        # started with DEBUG_ONLY_THIS_PROCESS makes it 0). ULONG, as Windows checks the size
+        if int(ProcessInformationLength) != 4:
+            return STATUS_INFO_LENGTH_MISMATCH
+        dp.write_ulong(ProcessInformation.ptr, 1)
+        if ReturnLength != 0:
+            ReturnLength.write_ulong(4)
+        return STATUS_SUCCESS
     try:
         klass = PROCESSINFOCLASS(klass)
     except ValueError:
@@ -1068,6 +1077,45 @@ def _dispatch_from_registers(dp: Dumpulator, record: bytes):
     import ctypes
     from .dumpulator import UnicornExceptionInfo, ExceptionType
     x64 = dp._x64
+    # Fathom: the on_exception callbacks and the nested-exception guard also see the exceptions
+    # raised through this path (NtRaiseException, an illegal instruction)
+    from .fathom_diag import note_exception
+    code = struct.unpack_from("<I", record, 0)[0]
+    exc_address = struct.unpack_from("<Q" if x64 else "<I", record, 0x10 if x64 else 0x0C)[0]
+    # EXCEPTION_RECORD.NumberParameters / ExceptionInformation[]: x64 at 0x18 / 0x20 (uint64),
+    # x86 at 0x10 / 0x14 (uint32)
+    nparams = struct.unpack_from("<I", record, 0x18 if x64 else 0x10)[0]
+    nparams = min(nparams, 15)
+    exc_info = list(struct.unpack_from((f"<{nparams}Q" if x64 else f"<{nparams}I"),
+                                       record, 0x20 if x64 else 0x14)) if nparams else []
+    # Fathom (P0 #1): guest-exception capture. When try_call/fuzz armed catching and this raised code is
+    # in the set, do NOT dispatch to KiUserExceptionDispatcher (the program's VEH/SEH chain -- on a
+    # rejected input the protector's dispatch faults somewhere and looks like a crash). Record it and unwind
+    # the call cleanly with a Terminate: try_call then reports status="guest_exception". This runs
+    # before note_exception so a caught exception does not inflate the nested-exception guard.
+    catch = getattr(dp, "_fathom_catch_exc", None)
+    if catch and ((code & 0xFFFFFFFF) in catch or "all" in catch):
+        regs = None
+        try:
+            regs = dp.regs_dict()
+        except Exception:
+            pass
+        info = {"code": code & 0xFFFFFFFF, "code_hex": f"0x{code & 0xFFFFFFFF:X}",
+                "address": exc_address, "information": list(exc_info), "regs": regs,
+                "rip": dp.regs.cip & dp.addr_mask}
+        dp._fathom_guest_exc = info
+        for cb in list(getattr(dp, "_fathom_on_guest_exc", [])):
+            try:
+                cb(info)
+            except Exception:
+                pass
+        caught = UnicornExceptionInfo()
+        caught.type = ExceptionType.Terminate
+        caught.final = True
+        caught.context = None
+        return caught
+    if note_exception(dp, code, exc_address, dp.regs.cip, dp.regs.csp, exc_info):
+        dp.stop()
     context_type = CONTEXT if x64 else WOW64_CONTEXT
     context_size = ctypes.sizeof(context_type)
     if x64:
@@ -1113,6 +1161,12 @@ def _dispatch_from_registers(dp: Dumpulator, record: bytes):
         dp.write(ptr, bytes(context_ex))
     dp.regs.csp = csp
     dp.regs.cip = dp.KiUserExceptionDispatcher
+    if getattr(dp, "fix_segments", False):
+        # unicorn zeroes ds/es across the dispatch; some self-protecting pre-handlers test ss == ds,
+        # so restore them to the stack segment (0x2b on x64, 0x23 on WoW64) before resuming
+        seg = dp.regs.ss
+        dp.regs.ds = seg
+        dp.regs.es = seg
     exception = UnicornExceptionInfo()
     exception.type = ExceptionType.ContextSwitch
     exception.final = True
@@ -1314,6 +1368,9 @@ def ZwProtectVirtualMemory(dp: Dumpulator,
         old_protect = dp.memory.protect(base, end - base, protect)
     except (KeyError, AssertionError):
         return STATUS_CONFLICTING_ADDRESSES
+    # Fathom: the protection trace (dp.protect_trace()): address, size, old -> new
+    from .fathom_diag import note_protect
+    note_protect(dp, base, end - base, old_protect, protect)
     BaseAddress.write_ptr(base)
     RegionSize.write_ptr(end - base)
     OldProtect.write_ulong(old_protect.value)
@@ -1515,7 +1572,7 @@ def _processors(dp: Dumpulator) -> int:
 
 
 def _system_information(dp: Dumpulator, klass: int, native: bool) -> Optional[bytes]:
-    """SystemBasicInformation, SystemProcessorInformation; native: the 64-bit machine seen by a
+    """SystemBasicInformation, SystemProcessorInformation, SystemKernelDebuggerInformation; native: the 64-bit machine seen by a
     32-bit process (NtWow64GetNativeSystemInformation, GetNativeSystemInfo)."""
     cpus = _processors(dp)
     if klass == 0:
@@ -1527,6 +1584,9 @@ def _system_information(dp: Dumpulator, klass: int, native: bool) -> Optional[by
     if klass == 1:
         architecture = 9 if (dp._x64 or native) else 0  # AMD64 / INTEL
         return struct.pack("<HHHHI", architecture, 6, 0x5507, cpus, 0x2FFFE)
+    if klass == 0x23:
+        # SystemKernelDebuggerInformation: no kernel debugger (KdDebuggerEnabled 0, KdDebuggerNotPresent 1)
+        return bytes([0, 1])
     return None
 
 

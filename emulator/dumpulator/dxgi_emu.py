@@ -29,6 +29,8 @@ def missing(dp, key: str):
     if key not in table:
         dp.info(f"{key} (not emulated)")
     table[key] = table.get(key, 0) + 1
+    from .fathom_diag import note_missing
+    note_missing(dp, key, "graphics")   # the structured inventory: dp.missing_report()
 
 
 class Dxgi:

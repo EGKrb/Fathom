@@ -213,6 +213,11 @@ class MinidumpFile:
 		if not self.sysinfo or not self.threads:
 			return
 		for thread in self.threads.threads:
+			# Fathom: thread without a context (MemProcFS: RSP outside its user stack -> ThreadContext 0/0):
+			# None, instead of a CONTEXT parsed from the file header at RVA 0
+			if not thread.ThreadContext.DataSize or not thread.ThreadContext.Rva:
+				thread.ContextObject = None
+				continue
 			rva = thread.ThreadContext.Rva
 			self.file_handle.seek(rva)
 			if self.sysinfo.ProcessorArchitecture == PROCESSOR_ARCHITECTURE.AMD64:

@@ -510,6 +510,8 @@ class ComRuntime:
         if key not in missing:
             dp.error(f"{key} is not emulated: E_NOTIMPL")
         missing[key] = missing.get(key, 0) + 1
+        from .fathom_diag import note_missing
+        note_missing(dp, key, "graphics")   # the interfaces of graphics_tables; dp.missing_report()
         return E_NOTIMPL
 
 

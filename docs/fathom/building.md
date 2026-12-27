@@ -51,9 +51,9 @@ By default the plugins use the `pluginsdk` of an x64dbg installed via winget; ot
 .\plugins\install-plugins.ps1                       # third-party plugins into bin\x32 and bin\x64
 py src\tests\run.py --arch x64                       # test suite (including trace_export)
 python hvkdfusion\tests\test_servers.py              # wineye MCP/DAP/gdb protocol tests
-.\tools\make-release.ps1 -Version 1.14.1             # release archives into dist\ (stages release\ too)
+.\tools\make-release.ps1 -Version 1.16.0             # release archives into dist\ (stages release\ too)
 py tools\smoke-test.py --release release\release    # smoke test of the release: every command family, x64 and x32
-.\tools\build-installer.ps1 -Version 1.14.1          # dist\Fathom_1.14.1_setup.exe (needs NSIS)
+.\tools\build-installer.ps1 -Version 1.16.0          # dist\Fathom_1.16.0_setup.exe (needs NSIS)
 ```
 
 **Builds to distribute.** The compilers and linkers record the paths of the build (`__FILE__`, the PDB's path in each

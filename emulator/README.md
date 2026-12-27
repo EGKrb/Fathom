@@ -158,7 +158,24 @@ a Windows version without it, and an instruction unicorn and `avx.py` do not emu
 see it), as on a processor without it: most programs take another path, and the emulation goes on.
 Each one is named once in the output, and the summary at the end counts them (`not_implemented` in
 the result). `--strict` (`emu.strict on` in Fathom) stops the emulation at them instead, as
-dumpulator does.
+dumpulator does. A call to an unknown table or an index past the table is instead an invalid number:
+it returns `STATUS_INVALID_SYSTEM_SERVICE` (`0xC000001C`, `dp.unknown_syscall_status` to choose),
+logged once per call site with a counter.
+
+## Diagnostics for a script (`dp`)
+
+`dp` carries the hooks the analysis of a self-protecting program needs (`dumpulator/fathom_diag.py`):
+`dp.on_syscall` / `dp.set_syscall_handler` (intercept a system call before it is resolved, service a
+raw number), `dp.on_exception`, `dp.on_veh` / `dp.vectored_handlers` / `dp.add_veh` (vectored
+handlers: who runs, its return and the `CONTEXT` delta, the list in the dump),
+`dp.exception_pointers` (the record at `[rsp+0x4F0]` and the context at `[rsp]` at
+`KiUserExceptionDispatcher`), `dp.call_handler` (call a handler with a built `EXCEPTION_POINTERS`,
+no ntdll dispatcher), `dp.max_exception_depth` (stop a fault loop cleanly), `dp.memory.query(...)`'s
+`dump_data` and `dp.load_from_image(pe_path)` (hydrate empty pages from the PE on disk),
+`dp.watch_write` and `dp.protect_trace`, `dp.snapshot` / `dp.restore`, and `dp.on_code` / `dp.on_mem`
+(documented hook wrappers). `dp.deterministic` (on by default) virtualizes `rdtsc` / `rdtscp` /
+`rdrand` / `rdseed` on the virtual clock (it patches them to `ud2`; `cpuid` and any other instruction
+unicorn runs natively still read the host). Full reference: [`docs/fathom/emulator.md`](https://github.com/EGKrb/Fathom/blob/main/docs/fathom/emulator.md#diagnostics-for-a-script-dp).
 
 ## Outside the process: windows, network, other processes, COM
 

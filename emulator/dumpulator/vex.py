@@ -66,6 +66,20 @@ def needs_patch(code: bytes, x64: bool) -> bool:
     return fields is not None and (fields["map"], fields["opcode"]) not in _BMI
 
 
+# Fathom: the 2-byte lead bytes of rdtsc (0F 31), rdtscp (0F 01 F9), rdrand / rdseed (0F C7 /6,/7).
+# Cheap pre-filter so determinism does not disassemble every block that has a 0F byte.
+_DETERMINISTIC_LEADS = (b"\x0f\x31", b"\x0f\x01", b"\x0f\xc7")
+
+
+def _maybe_deterministic(code: bytes) -> bool:
+    return any(lead in code for lead in _DETERMINISTIC_LEADS)
+
+
+def _is_deterministic_insn(ins) -> bool:
+    from capstone.x86 import X86_INS_RDTSC, X86_INS_RDTSCP, X86_INS_RDRAND, X86_INS_RDSEED
+    return ins.id in (X86_INS_RDTSC, X86_INS_RDTSCP, X86_INS_RDRAND, X86_INS_RDSEED)
+
+
 class VexPatcher:
     """The VEX instructions found in the code run, replaced by ud2 (original bytes by address)."""
 
@@ -84,7 +98,9 @@ class VexPatcher:
             code = uc.mem_read(current.pc, current.size)
         except Exception:
             return
-        if 0xC4 not in code and 0xC5 not in code:
+        has_vex = 0xC4 in code or 0xC5 in code
+        deterministic = getattr(self.dp, "deterministic", False)
+        if not has_vex and not (deterministic and _maybe_deterministic(bytes(code))):
             return
         if self.scan(current.pc, current.size):
             self.restart = True
@@ -103,8 +119,10 @@ class VexPatcher:
                 code = bytes(dp.read(start, 16))
             except Exception:
                 return False
-        if b"\xc4" not in code and b"\xc5" not in code:     # no VEX prefix byte: nothing to patch
-            return False
+        deterministic = getattr(dp, "deterministic", False)
+        has_vex = b"\xc4" in code or b"\xc5" in code
+        if not has_vex and not (deterministic and _maybe_deterministic(code)):
+            return False     # nothing to patch
         patched = False
         x64 = dp._x64
         offset = 0
@@ -121,9 +139,14 @@ class VexPatcher:
                 break
             raw = bytes(ins.bytes)
             if needs_patch(raw, x64):
-                self.original[address] = raw
-                dp._uc.mem_write(address, UD2)
-                patched = True
+                if self._patch_ud2(address):
+                    self.original[address] = raw
+                    patched = True
+            elif deterministic and _is_deterministic_insn(ins):
+                # Fathom: rdtsc / rdtscp / rdrand / rdseed -> ud2, emulated on the virtual clock
+                if self._patch_ud2(address):
+                    self.original[address] = raw
+                    patched = True
             offset += ins.size
             mnemonic = ins.mnemonic
             if not size and (mnemonic in _BRANCHES or mnemonic.startswith(("j", "ret", "call", "loop"))):
@@ -132,6 +155,27 @@ class VexPatcher:
         if patched:
             dp._uc.ctl_remove_cache(start, max(end, start + 1))
         return patched
+
+    def _patch_ud2(self, address: int) -> bool:
+        """Write the ud2 trap over the instruction at `address`. uc.mem_write bypasses page
+        protection, so a read-only .text (e.g. after load_from_image(protect='pe')) is fine; but it
+        raises UC_ERR_WRITE_UNMAPPED on a page the dump never committed (a lazy page, or a guard page
+        set NOACCESS by alloc_guarded). Materialize a lazy page and retry; skip (don't patch) if it
+        still cannot be written, so a scan that reaches an unmapped/guard page does not crash the
+        whole run."""
+        from unicorn import UcError
+        from .memory import PAGE_SIZE
+        dp = self.dp
+        try:
+            dp._uc.mem_write(address, UD2)
+            return True
+        except UcError:
+            try:
+                dp._pages.handle_lazy_page(address & ~(PAGE_SIZE - 1), PAGE_SIZE)
+                dp._uc.mem_write(address, UD2)
+                return True
+            except Exception:
+                return False
 
     def instruction(self, address: int) -> Optional[bytes]:
         """The original bytes of a patched instruction whose ud2 is still there."""

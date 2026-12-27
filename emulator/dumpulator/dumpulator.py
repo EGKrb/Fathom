@@ -311,10 +311,21 @@ class Dumpulator(Architecture):
         self._minidump = minidump.MinidumpFile.parse(minidump_file)
         if thread_id is None and self._minidump.exception is not None:
             thread_id = self._minidump.exception.exception_records[0].ThreadId
+        # Fathom: a dump can carry threads without a register context (MemProcFS: RSP outside the user
+        # stack) or none at all (MemProcFS: thread map unresolved, symbols missing): the first thread
+        # that has one is emulated, otherwise a clear error instead of an IndexError / a garbage context
+        threads = self._minidump.threads.threads if self._minidump.threads is not None else []
+        if not threads:
+            raise Exception("minidump without threads (empty ThreadListStream): no register context to start from"
+                            " (MemProcFS: thread map unresolved, check its debug symbols and extract again)")
         if thread_id is None:
-            thread = self._minidump.threads.threads[0]
+            thread = next((t for t in threads if t.ContextObject is not None), None)
+            if thread is None:
+                raise Exception(f"minidump without a register context: none of its {len(threads)} thread(s) has one")
         else:
             thread = self._find_thread(thread_id)
+            if thread.ContextObject is None:
+                raise Exception(f"thread {thread_id} has no register context in the minidump")
 
         self.thread_id = thread.ThreadId
         self.process_id = self._minidump.misc_info.ProcessId
@@ -416,6 +427,10 @@ class Dumpulator(Architecture):
         from . import d3d10_emu as _d3d10, d3d11_emu as _d3d11, d3d12_emu as _d3d12
         for _module in (_gdiplus, _opengl, _dxgi, _d3d9, _d3d10, _d3d11, _d3d12):
             _module.install(self)
+        # Fathom: the diagnostics (on_syscall / on_exception / on_veh, watchpoints, snapshots,
+        # deterministic timers, load_from_image...) -- see fathom_diag.py
+        from . import fathom_diag as _diag
+        _diag.install(self)
         if not self._quiet:
             print("Memory map:")
             self.print_memory()
@@ -533,11 +548,15 @@ class Dumpulator(Architecture):
             memory.move(seg.start_virtual_address)
             assert memory.current_position == seg.start_virtual_address
             data = memory.read(seg.size)
+            # Fathom: the dump carried bytes for this range (memory.query reports the committed pages
+            # that have none: a decryptor reading them would read zeros, not the ciphertext)
+            self.memory.note_dump_data(emu_addr, len(data))
             try:
                 self._pages.write(emu_addr, data)
             except IndexError:
                 self._fathom_write_segment(emu_addr, data)
         self._pages.lazy = False
+        self.memory._finalize_data_intervals()
 
         self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
         if len(potential_hv) == 1:
@@ -852,16 +871,24 @@ class Dumpulator(Architecture):
             self.regs.edi = context.Edi
             self.regs.eip = context.Eip
 
-        assert self.regs.cs == context.SegCs
-        assert self.regs.ss == context.SegSs
-        assert self.regs.ds == context.SegDs
-        assert self.regs.es == context.SegEs
-        assert self.regs.fs == context.SegFs
-        assert self.regs.gs == context.SegGs
+        # Fathom: checked only when the context declares them (CONTEXT_CONTROL 0x1: CS/SS, CONTEXT_SEGMENTS
+        # 0x4: DS-GS); MemProcFS rebuilds it from the KTRAP_FRAME with ContextFlags = 0 and DS-GS not saved
+        if context.ContextFlags & 0x1:
+            assert self.regs.cs == context.SegCs
+            assert self.regs.ss == context.SegSs
+        if context.ContextFlags & 0x4:
+            assert self.regs.ds == context.SegDs
+            assert self.regs.es == context.SegEs
+            assert self.regs.fs == context.SegFs
+            assert self.regs.gs == context.SegGs
 
         # set up hooks
         self._uc.hook_add(UC_HOOK_INSN, _hook_syscall, self, 1, 0, UC_X86_INS_SYSCALL)  # positional: the keyword is arg1 in unicorn 2.0, aux1 in 2.1
         self._uc.hook_add(UC_HOOK_INSN, _hook_syscall, self, 1, 0, UC_X86_INS_SYSENTER)  # positional: the keyword is arg1 in unicorn 2.0, aux1 in 2.1
+        # Fathom: cpuid intercepted to keep the hypervisor leaves coherent (family F); profile read
+        # at call time from dp.cpuid_profile, set in fathom_diag.install (runs later in __init__)
+        from .fathom_diag import install_cpuid_hook
+        install_cpuid_hook(self)
         self._uc.hook_add(UC_HOOK_MEM_INVALID, _hook_mem, user_data=self)
         self._uc.hook_add(UC_HOOK_INTR, _hook_interrupt, user_data=self)
         self._uc.hook_add(UC_HOOK_INSN_INVALID, _hook_invalid, user_data=self)
@@ -1013,7 +1040,7 @@ class Dumpulator(Architecture):
             addr = int(addr)
         self._pages.write(addr, bytes(data))
 
-    def call(self, addr, args: List[int] = None, regs: dict = None, count=0):
+    def call(self, addr, args: List[int] = None, regs: dict = None, count=0, stack=0):
         if args is None:
             args = []
         if regs is None:
@@ -1024,6 +1051,29 @@ class Dumpulator(Architecture):
         # allow passing custom registers
         for name, value in regs.items():
             self.regs.__setattr__(name, value)
+
+        # Fathom: a fresh stack for this call (stack=bytes). A recursive or large-frame function then
+        # does not corrupt the dumped thread's stack; the TEB stack bounds are updated so a routine
+        # that reads them (stack-probe, SEH) sees the new stack, and everything is restored after.
+        _stack_saved = None
+        if stack:
+            region = self.allocate(round_to_pages(int(stack)), page_align=True)
+            top = (region + round_to_pages(int(stack)) - 0x200) & ~0xF
+            tib_base = 0x8 if self._x64 else 0x4
+            tib_limit = 0x10 if self._x64 else 0x8
+            try:
+                old_base = self.read_ptr(self.teb + tib_base)
+                old_limit = self.read_ptr(self.teb + tib_limit)
+            except Exception:
+                old_base = old_limit = None
+            _stack_saved = (self.regs.csp, old_base, old_limit, tib_base, tib_limit)
+            self.regs.csp = top
+            if old_base is not None:
+                try:
+                    self.write_ptr(self.teb + tib_base, region + round_to_pages(int(stack)))
+                    self.write_ptr(self.teb + tib_limit, region)
+                except Exception:
+                    pass
 
         # set up arguments
         if self._x64:
@@ -1044,8 +1094,28 @@ class Dumpulator(Architecture):
                 self.push(value)
         # push return address
         self.push(USER_CAVE)
-        # start emulation
-        self.start(addr, end=USER_CAVE, count=count)
+        # start emulation; when the translation cache saturates (UC_ERR_RESOURCE, seen after ~1000
+        # probes of the same code), flush it and resume from where it stopped -- see dp.flush_tb()
+        try:
+            self.start(addr, end=USER_CAVE, count=count)
+        except UcError as err:
+            if getattr(self, "auto_flush_tb", True) and getattr(err, "errno", None) == UC_ERR_RESOURCE:
+                self._uc.ctl_flush_tb()
+                self.stopped = False
+                self._exception = UnicornExceptionInfo()
+                self.start(self.regs.cip, end=USER_CAVE, count=count)
+            else:
+                raise
+        finally:
+            if _stack_saved is not None:
+                old_csp, old_base, old_limit, tib_base, tib_limit = _stack_saved
+                self.regs.csp = old_csp
+                if old_base is not None:
+                    try:
+                        self.write_ptr(self.teb + tib_base, old_base)
+                        self.write_ptr(self.teb + tib_limit, old_limit)
+                    except Exception:
+                        pass
         return self.regs.cax
 
     def allocate(self, size, page_align=False):
@@ -1187,6 +1257,18 @@ rsp in KiUserExceptionDispatcher:
         else:
             raise NotImplementedError(f"{self._exception}")  # TODO: implement
 
+        # Fathom: the on_exception callbacks and the nested-exception guard (a clear stop instead of
+        # thousands of "unsupported access" lines when a handler keeps re-faulting the same address)
+        from .fathom_diag import note_exception
+        exc_info = [record.ExceptionInformation[i] for i in range(min(record.NumberParameters, 15))]
+        if note_exception(self, record.ExceptionCode, record.ExceptionAddress, self.regs.cip,
+                          self.regs.csp, exc_info):
+            # Fathom: handle_exception runs OUTSIDE emu_start, so calling self.stop() -> uc.emu_stop()
+            # here leaves a pending quit request in unicorn: the next emu_start returns at once and
+            # _fathom_start_loop spins forever. Only set the flag; the start loop checks it.
+            self.stopped = True
+            return None
+
         # Clear the pending exception
         self._last_exception = self._exception
         self._exception = UnicornExceptionInfo()
@@ -1232,8 +1314,13 @@ rsp in KiUserExceptionDispatcher:
         # exception, an instruction emulated in Python) are counted one by one.
         count_left = count if count else None
         self._fathom_executed = 0
+        self._fathom_total_insns = 0
         count_hook = None
-        if count_left is not None:
+        # Count the instructions whenever there is a count to honour OR the run is deterministic: the
+        # virtual clock advances by the instructions actually executed even when a slice is cut short
+        # by an exception (count=0, the default), so tsc()/KUSER_SHARED_DATA are the same with and
+        # without a count and a time-dependent branch of a handler is reproducible.
+        if count_left is not None or getattr(self, "deterministic", False):
             count_hook = self._uc.hook_add(UC_HOOK_CODE, _fathom_count_instruction, self)
         try:
             self._fathom_start_loop(emu_begin, emu_until, emu_count, end, count_left)
@@ -1302,6 +1389,10 @@ rsp in KiUserExceptionDispatcher:
                     # a block had VEX instructions, now trapped: it runs again, translated anew
                     vex.restart = False
                     if not self.stopped and self._exception.type == ExceptionType.NoException:
+                        # Fathom: the instructions run before the stop count on the clock (else a
+                        # loop before a newly patched rdtsc took no time at all)
+                        if self._fathom_executed:
+                            self.scheduler.advance_instructions(self._fathom_executed)
                         emu_begin = self.regs.cip
                         emu_count = 0
                         continue
@@ -1325,10 +1416,18 @@ rsp in KiUserExceptionDispatcher:
             except UcError as err:
                 if self.kill_exception is not None and type(self.kill_exception) is not UcError:
                     raise self.kill_exception from None
-                if count_left is not None:
-                    # a slice cut short: the instructions of the blocks it entered
-                    count_left -= self._fathom_executed
+                # Fathom: try_call captured a guest fault and asked to stop. The access is left
+                # unhandled on purpose, so unicorn raises here; swallow it quietly (the fault is in
+                # dp._fathom_fault) instead of logging an error + traceback for every crash found.
+                if getattr(self, "_fathom_fault", None) is not None:
+                    break
+                if self._fathom_executed:
+                    # a slice cut short (an exception, a Python-emulated instruction): advance the
+                    # clock by the instructions the blocks it entered actually ran -- in both modes,
+                    # so the clock does not depend on whether a count was given
                     self.scheduler.advance_instructions(self._fathom_executed)
+                    if count_left is not None:
+                        count_left -= self._fathom_executed
                 if self._exception.type != ExceptionType.NoException:
                     # Handle the exception outside of the except handler
                     continue
@@ -1500,6 +1599,7 @@ def _hook_code_exception(uc: Uc, address, size, dp: Dumpulator):
 def _fathom_count_instruction(uc: Uc, address, size, dp: Dumpulator):
     # Fathom: the instructions run, for start(count=...)
     dp._fathom_executed += 1
+    dp._fathom_total_insns += 1
 
 def _request_tb(uc: Uc, address: int):
     # The translation block of an address: (start, size, instruction count). unicorn 2.0 returns an
@@ -1518,6 +1618,42 @@ def _hook_mem(uc: Uc, access, address, size, value, dp: Dumpulator):
     from .fathom_nt import handle_guard_page
     if handle_guard_page(dp, access, address):
         return True
+
+    # Fathom: try_call fault capture. When armed (dp.capture_faults), record the first genuine fault
+    # inside a probed function and stop cleanly here, so it comes back to the caller instead of being
+    # dispatched to the guest's exception machinery (a pre-handler, a VEH, KiUserExceptionDispatcher
+    # -- a protector's anti-debug path). dp.regs.cip is the faulting instruction at this point.
+    if getattr(dp, "capture_faults", False):
+        _kind = {
+            UC_MEM_READ_UNMAPPED: "read", UC_MEM_READ_PROT: "read",
+            UC_MEM_WRITE_UNMAPPED: "write", UC_MEM_WRITE_PROT: "write",
+            UC_MEM_FETCH_UNMAPPED: "exec", UC_MEM_FETCH_PROT: "exec",
+        }.get(access)
+        if _kind is not None:
+            # record the FIRST fault only; if unicorn re-enters the hook after emu_stop, keep stopping
+            # cleanly instead of falling through to the guest exception dispatch below
+            if getattr(dp, "_fathom_fault", None) is None:
+                fault = {"access": _kind, "address": address, "size": size,
+                         "value": value, "rip": dp.regs.cip & dp.addr_mask, "origin": "memory"}
+                # P1: freeze the registers and the top of stack at the faulting instruction, so a
+                # crash log can tell a real bug from an emulation artefact (a pointer read out of an
+                # uninitialised global the dump never carried) without re-running.
+                try:
+                    fault["regs"] = dp.regs_dict()
+                except Exception:
+                    pass
+                try:
+                    sp = dp.regs.csp & dp.addr_mask
+                    fault["stack"] = [int.from_bytes(bytes(dp.read(sp + 8 * i, 8)), "little") for i in range(16)]
+                    fault["stack_ptr"] = f"0x{sp:X}"
+                except Exception:
+                    pass
+                dp._fathom_fault = fault
+            dp.stopped = True
+            uc.emu_stop()
+            # leave the access unhandled: unicorn raises the specific unmapped/prot error, which the
+            # start loop swallows (it sees dp._fathom_fault). Reporting it ourselves keeps the detail.
+            return False
 
     fetch_accesses = [UC_MEM_FETCH, UC_MEM_FETCH_PROT, UC_MEM_FETCH_UNMAPPED]
     if dp.stopped and access == UC_MEM_FETCH_UNMAPPED and FORCE_KILL_ADDR - 0x10 <= address <= FORCE_KILL_ADDR + 0x10:
@@ -1757,7 +1893,13 @@ def _hook_interrupt(uc: Uc, number, dp: Dumpulator):
             description = interrupt_names[number]
         else:
             description = f"IRQ {number - 32}"
-        dp.error(f"interrupt {number} ({description}), cip = {hex(dp.regs.cip)}, cs = {hex(dp.regs.cs)}")
+        # Fathom (P2): a program that uses int3 as a VEH anti-debug trick raises thousands of
+        # #BP; dp.quiet_breakpoints demotes that one line to debug level so the log stays readable.
+        _msg = f"interrupt {number} ({description}), cip = {hex(dp.regs.cip)}, cs = {hex(dp.regs.cs)}"
+        if number == 3 and getattr(dp, "quiet_breakpoints", False):
+            dp.debug(_msg)
+        else:
+            dp.error(_msg)
 
         # There should not be an exception active
         assert dp._exception.type == ExceptionType.NoException
@@ -1784,8 +1926,20 @@ def _hook_syscall(uc: Uc, dp: Dumpulator):
 
     # Extract the table and function number from eax
     service_number = dp.regs.cax & 0xffff
-    table_number = (service_number >> 12) & 0xf  # 0: ntoskrnl, 1: win32k
+    # bits 12-13 select the service table (0 ntoskrnl, 1 win32k, 2-3 the shadow tables); the real
+    # dispatcher ignores the higher bits, so mask 0x3, not 0xf. Some protectors OR
+    # 0x8000 into eax (0x801c, 0x8050): 0xf would read that as an unknown table 8 and fail the call,
+    # while the processor runs index 0x1c / 0x50 of table 0 as usual.
+    table_number = (service_number >> 12) & 0x3  # 0: ntoskrnl, 1: win32k
     function_index = service_number & 0xfff
+
+    # Fathom: intercept the system call before it is resolved (on_syscall callbacks, per-number
+    # handlers). A handler may service a number with no table entry.
+    if dp._fathom_on_syscall or dp._fathom_syscall_handlers:
+        from .fathom_diag import dispatch_raw_syscall
+        if dispatch_raw_syscall(dp, service_number, table_number, function_index):
+            return
+
     if table_number == 0:
         table = dp.syscalls
         table_prefix = ""
@@ -1886,21 +2040,29 @@ def _hook_syscall(uc: Uc, dp: Dumpulator):
                 raise dp.raise_kill(NotImplementedError(f"{table_prefix}syscall {hex(service_number)} -> {name} not implemented!")) from None
             dp.info(f"[{dp.sequence_id}] {table_prefix}syscall: {name}( /* index: {hex(service_number)}, thread: {dp.thread_id} */ ... )")
             dp.sequence_id += 1
-            _fathom_syscall_not_implemented(dp, f"{table_prefix}{name}", None)
+            _fathom_syscall_not_implemented(dp, f"{table_prefix}{name}", None, seq=dp.sequence_id - 1)
     else:
         if dp.strict:
             raise dp.raise_kill(IndexError(f"{table_prefix}syscall {hex(service_number)} (index: {hex(function_index)}) out of range")) from None
-        _fathom_syscall_not_implemented(dp, f"{table_prefix}syscall {hex(service_number)}", None)
+        # Fathom: an unknown table (!= 0, 1) or an index past the table is not a missing feature --
+        # it is an invalid number. The processor's ntdll would return STATUS_INVALID_SYSTEM_SERVICE
+        # (configurable via dp.unknown_syscall_status). Logged once per call site with a counter.
+        from .fathom_diag import unknown_syscall
+        unknown_syscall(dp, service_number, table_number, function_index)
+        dp.sequence_id += 1
 
 
 STATUS_NOT_IMPLEMENTED_FATHOM = 0xC0000002
 
 
-def _fathom_syscall_not_implemented(dp: Dumpulator, name: str, exc):
+def _fathom_syscall_not_implemented(dp: Dumpulator, name: str, exc, seq=None):
     """Fathom: a system call the emulator does not have (or only for other arguments) returns
     STATUS_NOT_IMPLEMENTED to the program, as on a Windows version without it."""
     first = name not in dp._fathom_unimplemented
     dp._fathom_unimplemented[name] = dp._fathom_unimplemented.get(name, 0) + 1
+    # the structured inventory (category, call site, arguments): dp.missing_report()
+    from .fathom_diag import note_missing
+    note_missing(dp, name, syscall=True, exc=exc, seq=seq)
     if first:
         detail = f" ({type(exc).__name__}{': ' + str(exc) if str(exc) else ''})" if exc is not None else ""
         dp.error(f"system call {name} is not implemented in the emulator{detail}: it returns STATUS_NOT_IMPLEMENTED")
@@ -1983,6 +2145,16 @@ def _emulate_unsupported_instruction(dp: Dumpulator, instr: CsInsn, quiet=False)
 
     def cip_next():
         dp.regs.cip += instr.size
+
+    # Fathom: rdtsc / rdtscp / rdrand / rdseed on the virtual clock and a seeded PRNG (deterministic).
+    # Only reached when dp.deterministic patched them to ud2 (unicorn runs them natively otherwise).
+    if getattr(dp, "deterministic", False):
+        from .fathom_diag import emulate_deterministic, is_deterministic_instruction
+        if is_deterministic_instruction(instr):
+            if emulate_deterministic(dp, instr, op_read, op_write, cip_next):
+                dp.debug(f"emulated: {hex(instr.address)}|{instr.bytes.hex()}|{instr.mnemonic} {instr.op_str}")
+                return True
+            return False
 
     if instr.id == X86_INS_RDRAND:
         # TODO: PRNG based on dmp hash
@@ -2117,3 +2289,8 @@ def _hook_invalid(uc: Uc, dp: Dumpulator):
         if raise_illegal_instruction(dp, address):
             return False
     raise NotImplementedError("TODO: throw invalid instruction exception")
+
+
+# Fathom: attach the diagnostics methods (fathom_diag.py) to Dumpulator
+from . import fathom_diag as _fathom_diag
+_fathom_diag.attach(Dumpulator)

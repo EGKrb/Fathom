@@ -814,7 +814,13 @@ def ZwCreateDebugObject(dp: Dumpulator,
                         ObjectAttributes: Annotated[P[OBJECT_ATTRIBUTES], SAL("_In_opt_")],
                         Flags: Annotated[ULONG, SAL("_In_")]
                         ):
-    raise NotImplementedError()
+    # A clean, undebugged process may still create a debug object: Windows succeeds and returns a
+    # handle (the object debugs nothing until ZwDebugActiveProcess attaches it, which stays
+    # unimplemented). Returning STATUS_NOT_IMPLEMENTED or an error would itself be the anomaly an
+    # anti-debug self-test looks for, so a valid handle + STATUS_SUCCESS is the least detectable.
+    from .handles import UnknownObject
+    DebugObjectHandle.write_ptr(dp.handles.new(UnknownObject()))
+    return STATUS_SUCCESS
 
 @syscall
 def ZwCreateDirectoryObject(dp: Dumpulator,
@@ -2898,6 +2904,27 @@ def ZwQueryInformationEnlistment(dp: Dumpulator,
                                  ):
     raise NotImplementedError()
 
+def _file_end_of_file(dp, file) -> int:
+    """A plausible size for a file object that may not carry bytes (P1 #4): len(data) for a FileObject,
+    the real size for a HostFile, else 0. Never raises -- an AttributeError here used to derail
+    ZwQueryInformationFile and spin a protector's #BP VEH into an infinite loop."""
+    data = getattr(file, "data", None)
+    if data is not None:
+        try:
+            return len(data)
+        except Exception:
+            return 0
+    path = getattr(file, "path", None)
+    if path:
+        try:
+            import os as _os
+            if _os.path.isfile(path):
+                return _os.path.getsize(path)
+        except Exception:
+            pass
+    return 0
+
+
 @syscall
 def ZwQueryInformationFile(dp: Dumpulator,
                            FileHandle: Annotated[HANDLE, SAL("_In_")],
@@ -2906,21 +2933,25 @@ def ZwQueryInformationFile(dp: Dumpulator,
                            Length: Annotated[ULONG, SAL("_In_")],
                            FileInformationClass: Annotated[FILE_INFORMATION_CLASS, SAL("_In_")]
                            ):
+    # Fathom (P1 #4): be robust -- a file object with no .data (a HostFile, a device, a console) or an
+    # unexpected info class must not raise (that derailed the call and spun a parser's #BP VEH forever).
+    # Use getattr fallbacks, and return a plausible NTSTATUS instead of NotImplementedError.
     if dp.handles.valid(FileHandle):
         if FileInformationClass == FILE_INFORMATION_CLASS.FileStandardInformation:
-            assert Length == 0x18
-            assert FileInformation != 0
-            assert IoStatusBlock != 0
+            if Length < 0x18 or FileInformation == 0 or IoStatusBlock == 0:
+                if IoStatusBlock != 0:
+                    IO_STATUS_BLOCK.write(IoStatusBlock, STATUS_INFO_LENGTH_MISMATCH, 0)
+                return STATUS_INFO_LENGTH_MISMATCH
 
             file = dp.handles.get(FileHandle, AbstractFileObject)
 
             # https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/5afa7f66-619c-48f3-955f-68c4ece704ae
             # return FILE_STANDARD_INFORMATION
-            end_of_file = 0 if file.data is None else len(file.data)
-            alloc_size = end_of_file + (end_of_file % 0x1000)
+            end_of_file = _file_end_of_file(dp, file)
+            alloc_size = (end_of_file + 0xFFF) & ~0xFFF   # rounded up to a page, as a real FS reports
             number_of_links = 1
             delete_pending = 0
-            directory = 0
+            directory = 1 if getattr(file, "directory", False) else 0
             reserved = 0
 
             info = struct.pack("<QQLBBH", alloc_size, end_of_file, number_of_links, delete_pending, directory, reserved)
@@ -2930,15 +2961,19 @@ def ZwQueryInformationFile(dp: Dumpulator,
             IO_STATUS_BLOCK.write(IoStatusBlock, STATUS_SUCCESS, len(info))
             return STATUS_SUCCESS
         elif FileInformationClass == FILE_INFORMATION_CLASS.FilePositionInformation:
-            assert Length == 0x8
-            assert FileInformation != 0
-            assert IoStatusBlock != 0
+            if Length < 0x8 or FileInformation == 0 or IoStatusBlock == 0:
+                if IoStatusBlock != 0:
+                    IO_STATUS_BLOCK.write(IoStatusBlock, STATUS_INFO_LENGTH_MISMATCH, 0)
+                return STATUS_INFO_LENGTH_MISMATCH
 
             file_handle_data = dp.handles.get(FileHandle, AbstractFileObject)
 
             # https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-fscc/e3ce4a39-327e-495c-99b6-6b61606b6f16
             # return FILE_POSITION_INFORMATION
-            info = struct.pack("<Q", file_handle_data.file_offset)
+            offset = getattr(file_handle_data, "file_offset", None)
+            if offset is None:
+                offset = getattr(file_handle_data, "position", 0)
+            info = struct.pack("<Q", offset & 0xFFFFFFFFFFFFFFFF)
             FileInformation.write(info)
 
             # Put the number of bytes written in the status block
@@ -2946,10 +2981,10 @@ def ZwQueryInformationFile(dp: Dumpulator,
             return STATUS_SUCCESS
 
     if FileInformationClass == FILE_INFORMATION_CLASS.FileAttributeTagInformation:
-        assert Length == 8
-        assert FileInformation != 0
-        assert IoStatusBlock != 0
-        assert dp.ptr_size() == 8  # TODO: implement 32-bit
+        if Length < 8 or FileInformation == 0 or IoStatusBlock == 0 or dp.ptr_size() != 8:
+            if IoStatusBlock != 0:
+                IO_STATUS_BLOCK.write(IoStatusBlock, STATUS_INFO_LENGTH_MISMATCH, 0)
+            return STATUS_INFO_LENGTH_MISMATCH
 
         # Return file attributes
         FileAttributes = 0x80  # FILE_ATTRIBUTE_NORMAL
@@ -2960,7 +2995,18 @@ def ZwQueryInformationFile(dp: Dumpulator,
         # Put the number of bytes written in the status block
         IO_STATUS_BLOCK.write(IoStatusBlock, STATUS_SUCCESS, len(info))
         return STATUS_SUCCESS
-    raise NotImplementedError()
+    # an info class we do not model: a valid NTSTATUS the program can handle, not a derail (P1 #4)
+    STATUS_INVALID_INFO_CLASS = 0xC0000003
+    name = getattr(FileInformationClass, "name", str(FileInformationClass))
+    key = f"ZwQueryInformationFile:{name}"
+    seen = getattr(dp, "_fathom_unimplemented", None)
+    if seen is not None and seen.get(key, 0) == 0:
+        dp.error(f"ZwQueryInformationFile: info class {name} not modelled -> STATUS_INVALID_INFO_CLASS")
+    if seen is not None:
+        seen[key] = seen.get(key, 0) + 1
+    if IoStatusBlock != 0:
+        IO_STATUS_BLOCK.write(IoStatusBlock, STATUS_INVALID_INFO_CLASS, 0)
+    return STATUS_INVALID_INFO_CLASS
 
 @syscall
 def ZwQueryInformationJobObject(dp: Dumpulator,
@@ -4150,6 +4196,25 @@ def ZwSetInformationProcess(dp: Dumpulator,
     elif ProcessInformationClass == PROCESSINFOCLASS.ProcessLoaderDetour:
         assert ProcessInformationLength == 4
         dp.write_ulong(ProcessInformation, 0)
+        return STATUS_SUCCESS
+    elif ProcessInformationClass == PROCESSINFOCLASS.ProcessInstrumentationCallback:
+        # A protector (or a sandbox-detection stub) installs an instrumentation callback: the kernel
+        # would call it on every return to user mode. We don't honour it, but we accept it and log
+        # the target instead of raising. The data is either a PROCESS_INSTRUMENTATION_CALLBACK_INFO
+        # { Version, Reserved, PVOID Callback } (Callback at +8), or, for a bare pointer length, the
+        # callback pointer itself.
+        base = getattr(ProcessInformation, "ptr", None)
+        if base is None:
+            base = int(ProcessInformation)
+        callback = 0
+        try:
+            if ProcessInformationLength >= (0x10 if dp._x64 else 0x0C):
+                callback = dp.read_ptr(base + 8)
+            elif base:
+                callback = dp.read_ptr(base)
+        except Exception:
+            pass
+        dp.info(f"ProcessInstrumentationCallback: callback = {hex(callback)} (accepted, not honoured)")
         return STATUS_SUCCESS
     raise NotImplementedError()
 

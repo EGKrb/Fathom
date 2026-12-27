@@ -8,6 +8,61 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [1.16.0] - 2026-12-27
+
+### Added
+- **Native memory-image engine** (`hre memextract --engine native`, `emulator/memimage/`): a physical
+  memory image (PAGEDU64 / padded raw / ELF-QEMU core) is carved, in **pure user mode**, into the
+  user-mode x64 minidump of **one process** that the emulator (Dumpulator) loads — no driver, no
+  MemProcFS, no `vmm.dll`, no `wineye`, 100 % offline. The package assembles small, separately validated
+  bricks: `phys_source` (format auto-detected, lazy `mmap`), `translate` (x64 page-table walk — 4 KB / 2 MB
+  / 1 GB, transition PTE, PCID mask — and DTB discovery), `offsets` / `pdb_offsets`, `processes` / `modules`
+  / `threads` / `memmap` (EPROCESS / VAD / module / thread enumeration), and a deterministic streaming
+  `minidump_writer` (`struct.pack` only, two passes, one chunk in RAM; ThreadList / ModuleList / Memory64List
+  / SystemInfo, selectors coherent with Dumpulator's asserts). Target selected by pid or 15-char name.
+  Each brick ships its own offline validator (`carvecheck`, `roundtrip`, `offsetcheck`, `physcheck`,
+  `proccheck`, `modmemcheck`, `threadcheck`) that runs on synthetic images — no real image required.
+- **Kernel offsets from the kernel PDB — "Vérité 2"** (`emulator/memimage/pdb_offsets.py`): offsets for the
+  EPROCESS / ETHREAD / KTHREAD / PEB / LDR / MMVAD families are read from the operator-supplied kernel
+  `ntkrnlmp.pdb` through `dbghelp.dll` (ctypes) for **any** x64 build, Win11 26100 / 26300 included. 100 %
+  offline — nothing is downloaded, no symbol server is ever configured (search path = the PDB directory
+  only, never `_NT_SYMBOL_PATH` / `srv*`). The PDB's RSDS GUID / age is checked against the kernel mapped in
+  the image; a mismatch, or a build with no curated entry and no PDB, is refused with a message that names
+  the exact PDB to fetch. A curated fallback table (19041–19043) covers the common builds with no PDB.
+- **Emulator "missing" inventory** (`emulator/fathom_emu.py missing`, `emulator/dumpulator/fathom_diag.py`):
+  runs the dumped thread (or a `--script`) and reports, structured by category and call site with the first
+  arguments, every system call / API / instruction the emulator lacks — `--begin` / `--end` to bound the
+  run, `--json` to also write the inventory to a file. `note_missing` records each hit without ever raising
+  or changing `dp.strict`.
+- `NtQueryObject(ObjectTypesInformation)` (`emulator/dumpulator/ipc.py`): the object-types list is emulated.
+
+## [1.14.2] - 2026-12-22
+
+### Added
+- **vmpeel 1.1.0** (submodule): VMProtect 3.12 is recognized, routed and validated as the 3.6+ table-dispatch VM.
+- **Emulator diagnostics for self-protecting code** (`dp.*`, `emulator/dumpulator/fathom_diag.py`): faithful
+  status for an unknown syscall table or an out-of-table index (`dp.unknown_syscall_status`), `dp.on_syscall` and
+  `dp.set_syscall_handler`, `dp.on_exception`, `dp.on_veh`, `dp.vectored_handlers`, `dp.add_veh`,
+  `dp.exception_pointers`, `dp.call_handler` (builds `EXCEPTION_RECORD`, `CONTEXT` and `EXCEPTION_POINTERS` and
+  calls a handler directly), a deterministic clock and seeded PRNG for `rdtsc`/`rdtscp`/`rdrand`/`rdseed`
+  (`dp.deterministic`), a nested-exception guard (`dp.max_exception_depth`), `dp.memory.query().dump_data`,
+  `dp.load_from_image`, `dp.watch_write`, `dp.protect_trace` and `dp.snapshot`/`dp.restore`.
+- **Emulator analysis**: byte-level taint tracking (`dp.taint`, `fathom_taint.py`), concolic execution with z3
+  (`dp.solve_sym`, `fathom_dse.py`), runtime annotation, anti-analysis protection report and struct layout
+  recovery (`dp.annotate`, `dp.protections`, `dp.observe_struct`, `fathom_trace.py`), block traces and coverage
+  (`dp.trace_blocks`, `dp.coverage_begin`, `dp.coverage_stop`), RTTI recovery (`dp.rtti_classes`,
+  `dp.find_vtable`), guarded allocations, sandbox and ASan hooks (`dp.alloc_guarded`, `dp.sandbox`,
+  `dp.asan_install`), state snapshots (`dp.save_state`, `dp.load_state`) and fuzzing (`dp.fuzz`,
+  `dp.replay_corpus`).
+- **Emulator command line**: `--trace FILE` writes the emulated instructions in x64dbg's trace format
+  (`.trace64`/`.trace32`, read by the Time Travel tab, the trace view and TraceExport), `--image` reloads a
+  module's pages from its PE, `--inject FILE@ADDR` writes a blob into memory; resident worker (`serve`, `job`
+  with `--async`, `--status`, `--cancel`, `--shutdown`) loads the dump once for many jobs; new `fuzz`, `solve`,
+  `cover`, `covdiff`, `predicates`, `diff`, `taint`, `solvesym`, `annotate`, `protections`, `observe-struct` and
+  `gen-setup` commands.
+- **`emulator/fathom_arm.py`**: emulate an ARM64 (AArch64) function from a `.so`, ELF or raw blob without
+  running the app (ELF loader, relocations, Unicorn ARM64).
+
 ### Changed
 - `LICENSE` is the GPL-3.0 text as published by the FSF, so GitHub recognizes it. x64dbg's permission for
   plugins, which x64dbg writes into its copy of the license text, is in [`PLUGIN-EXCEPTION.md`](PLUGIN-EXCEPTION.md)
@@ -657,6 +712,8 @@ First release under the Fathom name.
 Fathom is a modified distribution of x64dbg; see [NOTICE](NOTICE) and
 [CONTRIBUTING](CONTRIBUTING.md).
 
+[1.16.0]: https://github.com/EGKrb/Fathom/releases/tag/v1.16.0
+[1.14.2]: https://github.com/EGKrb/Fathom/releases/tag/v1.14.2
 [1.14.1]: https://github.com/EGKrb/Fathom/releases/tag/v1.14.1
 [1.11.1]: https://github.com/EGKrb/Fathom/releases/tag/v1.11.1
 [1.11.0]: https://github.com/EGKrb/Fathom/releases/tag/v1.11.0

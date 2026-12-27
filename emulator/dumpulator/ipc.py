@@ -1007,6 +1007,58 @@ def ZwSetInformationObject(dp: Dumpulator,
     raise NotImplementedError(f"NtSetInformationObject class {int(ObjectInformationClass)}")
 
 
+# The standard Windows object types, with plausible, fixed object/handle counts. "DebugObject" is
+# present with 0 objects and 0 handles: the classic anti-debug reads ObjectTypesInformation, finds
+# the "DebugObject" type and flags a debugger when its TotalNumberOfObjects/Handles > 0. A clean,
+# undebugged process has that type registered (it exists system-wide) but with a zero count here.
+_OBJECT_TYPES = [
+    # (name, TotalNumberOfObjects, TotalNumberOfHandles)
+    ("Type", 79, 79), ("Directory", 60, 940), ("SymbolicLink", 55, 1113),
+    ("Token", 120, 2600), ("Job", 10, 90), ("Process", 180, 3400),
+    ("Thread", 2200, 4700), ("Event", 3500, 9000), ("Mutant", 420, 900),
+    ("Semaphore", 380, 820), ("Timer", 95, 190), ("IoCompletion", 240, 560),
+    ("Section", 1300, 2600), ("Key", 900, 2800), ("File", 2600, 6400),
+    ("ALPC Port", 410, 820), ("WindowStation", 4, 70), ("Desktop", 7, 130),
+    ("DebugObject", 0, 0),
+]
+
+
+def _object_types_information(dp, buffer_ptr: int, length: int, return_length) -> int:
+    """NtQueryObject(ObjectTypesInformation, class 3): the list of object types (OBJECT_TYPES_INFORMATION
+    followed by packed, pointer-aligned OBJECT_TYPE_INFORMATION + inline name). Two-call contract: a
+    buffer too small gets STATUS_INFO_LENGTH_MISMATCH with the required size in ReturnLength."""
+    x64 = dp._x64
+    ptr = 8 if x64 else 4
+    us = 16 if x64 else 8                              # sizeof(UNICODE_STRING)
+    align = lambda n: (n + ptr - 1) & ~(ptr - 1)
+    fixed = align(us + 84)                             # OBJECT_TYPE_INFORMATION: UNICODE_STRING + 21 ULONG
+    header = align(4)                                  # OBJECT_TYPES_INFORMATION: ULONG NumberOfTypes
+    offsets, off = [], header
+    for name, _nobj, _nh in _OBJECT_TYPES:
+        offsets.append(off)
+        off += fixed + align((len(name) + 1) * 2)      # struct + name buffer (incl. null), padded
+    total = off
+    if int(length) < total:
+        if return_length != 0:
+            return_length.write_ulong(total)
+        return STATUS_INFO_LENGTH_MISMATCH
+    buf = bytearray(total)
+    struct.pack_into("<I", buf, 0, len(_OBJECT_TYPES))
+    for (name, nobj, nh), o in zip(_OBJECT_TYPES, offsets):
+        wname = name.encode("utf-16-le")
+        name_ptr = buffer_ptr + o + fixed
+        if x64:
+            struct.pack_into("<HHIQ", buf, o, len(wname), len(wname) + 2, 0, name_ptr)
+        else:
+            struct.pack_into("<HHI", buf, o, len(wname), len(wname) + 2, name_ptr)
+        struct.pack_into("<II", buf, o + us, nobj, nh)  # TotalNumberOfObjects, TotalNumberOfHandles
+        buf[o + fixed:o + fixed + len(wname)] = wname   # name (null terminator already zero)
+    dp.write(buffer_ptr, bytes(buf))
+    if return_length != 0:
+        return_length.write_ulong(total)
+    return STATUS_SUCCESS
+
+
 @syscall
 def ZwQueryObject(dp: Dumpulator,
                   Handle: Annotated[HANDLE, SAL("_In_opt_")],
@@ -1023,6 +1075,8 @@ def ZwQueryObject(dp: Dumpulator,
         if ReturnLength != 0:
             ReturnLength.write_ulong(2)
         return STATUS_SUCCESS
+    if int(ObjectInformationClass) == 3:  # ObjectTypesInformation: the DebugObject anti-debug (family D)
+        return _object_types_information(dp, ObjectInformation.ptr, int(ObjectInformationLength), ReturnLength)
     from .ntenums import OBJECT_INFORMATION_CLASS
     try:
         klass = OBJECT_INFORMATION_CLASS(int(ObjectInformationClass))

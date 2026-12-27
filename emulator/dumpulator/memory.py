@@ -117,9 +117,14 @@ class MemoryBasicInformation:
     protect: Optional[MemoryProtect] = None
     type: Optional[MemoryType] = None
     info: List[Any] = field(default_factory=list)
+    # Fathom: for a committed region, whether the dump actually carried bytes for it. None when
+    # unknown (a free/reserved region, or the data map was not built). False means the pages read as
+    # zeros because the dump had no data for them (a decryptor would read zeros, not the ciphertext).
+    dump_data: Optional[bool] = None
 
     def __str__(self):
-        return f"MemoryBasicInformation(base: {hex(self.base)}, allocation_base: {hex(self.allocation_base)}, region_size: {hex(self.region_size)}, state: {self.state}, protect: {self.protect}, type: {self.type})"
+        extra = "" if self.dump_data is not False else ", no data in the dump"
+        return f"MemoryBasicInformation(base: {hex(self.base)}, allocation_base: {hex(self.allocation_base)}, region_size: {hex(self.region_size)}, state: {self.state}, protect: {self.protect}, type: {self.type}{extra})"
 
 @dataclass
 class MemoryManager:
@@ -129,6 +134,37 @@ class MemoryManager:
     _granularity: int = 0x10000
     _regions: List[MemoryRegion] = field(default_factory=list)
     _committed: Dict[int, MemoryRegion] = field(default_factory=dict)
+    # Fathom: the ranges of addresses the dump carried bytes for (merged, sorted), so query() can
+    # tell a page backed by the dump from one that reads as zeros
+    _data_intervals: List = field(default_factory=list)
+
+    def note_dump_data(self, start: int, size: int):
+        """Record that the dump carried `size` bytes from `start` (call _finalize_data_intervals
+        once all segments are noted)."""
+        if size > 0:
+            self._data_intervals.append((start, start + size))
+
+    def _finalize_data_intervals(self):
+        self._data_intervals.sort()
+        merged = []
+        for start, end in self._data_intervals:
+            if merged and start <= merged[-1][1]:
+                merged[-1] = (merged[-1][0], max(merged[-1][1], end))
+            else:
+                merged.append((start, end))
+        self._data_intervals = merged
+
+    def has_dump_data(self, addr: int, size: int) -> bool:
+        """True when any byte of [addr, addr+size) was carried by the dump."""
+        intervals = self._data_intervals
+        if not intervals:
+            return False
+        lo, hi = addr, addr + max(size, 1)
+        index = bisect.bisect_right(intervals, (lo, float("inf")))
+        for start, end in intervals[max(0, index - 1):index + 1]:
+            if start < hi and lo < end:
+                return True
+        return False
 
     def find_region(self, region: Union[MemoryRegion, int]) -> Optional[MemoryRegion]:
         if isinstance(region, int):
@@ -413,6 +449,11 @@ class MemoryManager:
                     result.info.append(info)
             if len(result.info) == 0 and len(result_info) > 0:
                 result.info = list(result_info.keys())[:1]
+            # Fathom: for a committed region, whether the dump actually carried its bytes
+            if result.state == MemoryState.MEM_COMMIT and self._data_intervals:
+                result.dump_data = self.has_dump_data(result.base, result.region_size)
+                if not result.dump_data:
+                    result.info = list(result.info) + ["no data in the dump"]
 
         return result
 

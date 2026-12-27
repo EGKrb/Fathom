@@ -123,7 +123,7 @@ foreach ($item in 'hvkdfusion.py', 'wineye.py', 'hvkd.ps1', 'config.example.json
 # Emulator (dumpulator, used by the emu.* commands of ExtraCmds and by pybridge's Debugger.emulator)
 $emulator = Join-Path $main 'emulator'
 New-Item -ItemType Directory -Force $emulator | Out-Null
-foreach ($item in 'fathom_emu.py', 'requirements.txt', 'README.md', 'LICENSE.dumpulator', 'LICENSE.minidump', 'dumpulator', 'minidump', 'examples') {
+foreach ($item in 'fathom_emu.py', 'fathom_arm.py', 'requirements.txt', 'README.md', 'LICENSE.dumpulator', 'LICENSE.minidump', 'dumpulator', 'minidump', 'examples') {
     Copy-Item -Recurse (Join-Path $root "emulator\$item") $emulator
 }
 Get-ChildItem -Recurse -Directory $emulator -Filter '__pycache__' | Remove-Item -Recurse -Force
