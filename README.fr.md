@@ -102,6 +102,7 @@ Le cœur du débogueur n'est pas modifié : tout ce qui fonctionne dans x64dbg f
 | [TraceExport](docs/fathom/trace-export.fr.md) | les traces en JSON, CSV, Tenet, Frinet ou `.ftt` : les formats et le fonctionnement |
 | [Time Travel](docs/fathom/time-travel.fr.md) | l'onglet, les commandes `tt.*`, l'enregistrement |
 | [Émulateur](docs/fathom/emulator.fr.md) | `emu.*` : une fonction du débogué appelée, ou son thread exécuté, dans dumpulator |
+| [Validation sur invité bénin](docs/fathom/benign-guest.fr.md) | valider le moteur d'image mémoire natif (`emulator/memimage/`) de bout en bout sur une VM bénigne : image physique → minidump d'un process → émulateur |
 | [Exécution symbolique](docs/fathom/triton.fr.md) | `sym.*`, `taint.*` et `vm.*` avec Triton |
 | [Décompilateurs et désobfuscation](docs/fathom/analysis-tools.fr.md) | le décompilateur de Ghidra, NoVmp, vmpeel, angr, miasm, remill, rev.ng, Sextant, DiE-Helper, Binary Ninja |
 | [pybridge](docs/fathom/pybridge.fr.md) | piloter le débogueur depuis Python : l'API, les exemples, le protocole |

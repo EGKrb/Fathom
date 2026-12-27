@@ -100,6 +100,7 @@ The debugger core is unchanged: everything that works in x64dbg works here ident
 | [TraceExport](docs/fathom/trace-export.md) | traces to JSON, CSV, Tenet, Frinet or `.ftt`: the formats and how it works |
 | [Time Travel](docs/fathom/time-travel.md) | the tab, the `tt.*` commands, recording |
 | [Emulator](docs/fathom/emulator.md) | `emu.*`: a function of the debuggee called, or its thread run on, in dumpulator |
+| [Benign-guest validation](docs/fathom/benign-guest.md) | validate the native memory-image engine (`emulator/memimage/`) end to end on a benign VM: physical image → process minidump → emulator |
 | [Symbolic execution](docs/fathom/triton.md) | `sym.*`, `taint.*` and `vm.*` with Triton |
 | [Decompilers and deobfuscation](docs/fathom/analysis-tools.md) | Ghidra's decompiler, NoVmp, vmpeel, angr, miasm, remill, rev.ng, Sextant, DiE-Helper, Binary Ninja |
 | [pybridge](docs/fathom/pybridge.md) | driving the debugger from Python: the API, the examples, the protocol |
