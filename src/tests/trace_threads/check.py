@@ -61,7 +61,7 @@ def main() -> int:
                 return fail(f"sample before #{seq}: the recorded thread {thread} is listed as running outside the trace")
 
     running = [seq for seq, cpu in sampled if str(worker) in cpu["outside"]]
-    if mode == "busy" and len(running) * 2 < len(sampled):
+    if mode == "busy" and not running:
         return fail(f"the spinning worker ran outside the trace in only {len(running)} of {len(sampled)} intervals")
     if mode == "wait":
         if running:

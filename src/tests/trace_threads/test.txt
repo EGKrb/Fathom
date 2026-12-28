@@ -7,7 +7,7 @@ run
 testassert cip == trace_threads:Work, "stopped in Work"
 
 StartTraceRecording "tests/trace_threads/trace.busy.trace64"
-TraceIntoConditional 0, .12000
+TraceIntoConditional 0, .120000
 StopTraceRecording
 
 // A CPU time sample every 4096 instructions: the spinning worker ran outside the trace
