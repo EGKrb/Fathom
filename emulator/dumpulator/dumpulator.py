@@ -567,6 +567,7 @@ class Dumpulator(Architecture):
         self.memory._granularity = old_granularity
         self._fathom_load_segments(segments)
 
+        self._fathom_ensure_kuser_shared_data()
         self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
         if len(potential_hv) == 1:
             self.memory.set_region_info(potential_hv[0], "HYPERVISOR_SHARED_DATA")
@@ -633,7 +634,6 @@ class Dumpulator(Architecture):
         for start, end, error in skipped:
             self.debug(f"no MemoryInfoList: range {hex(start)}-{hex(end)} skipped ({error})")
         self._fathom_load_segments(segments)
-        self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
         print(f"[fathom] minidump without MemoryInfoList: memory map rebuilt from"
               f" {len(segments)} segment(s) and {len(modules)} module(s), default protection {protect.name}"
               f" (real page protections unknown)", file=sys.stderr)
@@ -646,6 +646,102 @@ class Dumpulator(Architecture):
                              " (WER crash minidump: stacks only): no usable memory for the emulator, take a"
                              " FullMemory+FullMemoryInfo dump (MiniDumpWithFullMemory | MiniDumpWithFullMemoryInfo,"
                              " procdump -ma, hre dump)")
+        self._fathom_ensure_kuser_shared_data()
+        self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
+
+    def _fathom_ensure_kuser_shared_data(self) -> bool:
+        """Fathom: a partial minidump (WER crash dump, memory map rebuilt) can lack the
+        KUSER_SHARED_DATA page (0x7FFE0000) that ntdll, kernel32 and the virtual clock read. When the
+        dump carries NO byte of it, one PAGE_READONLY MEM_PRIVATE page is mapped there (or committed
+        in the region the dump lists) and seeded from the SystemInfo / MiscInfo streams; the virtual
+        clock (threads.py) then drives its time fields. A page carried by the dump is never touched.
+        Returns True when the page was synthesized."""
+        address = 0x7FFE0000
+        self._fathom_kuser_synthesized = False
+        if self.memory.has_dump_data(address, PAGE_SIZE):
+            return False
+        try:
+            if self.memory.find_region(address) is None:
+                old_granularity = self.memory._granularity
+                self.memory._granularity = PAGE_SIZE
+                try:
+                    self.memory.reserve(address, PAGE_SIZE, MemoryProtect.PAGE_READONLY, MemoryType.MEM_PRIVATE)
+                finally:
+                    self.memory._granularity = old_granularity
+            if self.memory.find_commit(address) is None:
+                self.memory.commit(address, PAGE_SIZE, MemoryProtect.PAGE_READONLY)
+            page, version = self._fathom_kuser_shared_data_page()
+            self._pages.write(address, page)
+        except (KeyError, AssertionError, IndexError, UcError) as e:  # out of the user range, overlap
+            self.debug(f"KUSER_SHARED_DATA: page not synthesized ({e})")
+            return False
+        self._fathom_kuser_synthesized = True
+        print(f"[fathom] KUSER_SHARED_DATA (0x7ffe0000) not in the dump: page synthesized (Windows {version},"
+              f" PAGE_READONLY), its time fields follow the virtual clock", file=sys.stderr)
+        return True
+
+    def _fathom_kuser_shared_data_page(self):
+        """Fathom: the bytes of a KUSER_SHARED_DATA page for _fathom_ensure_kuser_shared_data: the
+        fields programs commonly read, from the SystemInfo stream (version, build, product type,
+        architecture, processor features, processors), else a Windows 11 default; the system time from
+        the MiscInfo process creation time (else the header timestamp, else a fixed date). Everything
+        else stays zero (time zone bias UTC, QpcBypassEnabled 0: QueryPerformanceCounter goes through
+        the system call, XState 0: no extended feature)."""
+        si = self._minidump.sysinfo
+        major, minor, build, product = 10, 0, 22631, 1
+        arch, features, cpus, suite = 9, None, 0, 0x100  # AMD64, VER_SUITE_SINGLEUSERTS
+        if si is not None and si.MajorVersion:
+            major, minor, build = si.MajorVersion, si.MinorVersion, si.BuildNumber & 0xFFFF
+            product = getattr(si.ProductType, "value", si.ProductType) or 1
+            arch = getattr(si.ProcessorArchitecture, "value", si.ProcessorArchitecture)
+            if arch != 0 and si.ProcessorFeatures:  # not INTEL: PF_* bitmap (IsProcessorFeaturePresent)
+                features = [(si.ProcessorFeatures[0] >> i) & 1 for i in range(64)]
+            cpus = si.NumberOfProcessors or 0
+            suite = int(si.SuiteMask or 0)
+        if features is None:
+            # PF_COMPARE_EXCHANGE_DOUBLE, MMX, XMMI, RDTSC, PAE, XMMI64, NX, SSE3, COMPARE_EXCHANGE128,
+            # FASTFAIL, SSSE3, SSE4_1, SSE4_2
+            features = [1 if i in (2, 3, 6, 8, 9, 10, 12, 13, 14, 23, 36, 37, 38) else 0 for i in range(64)]
+        if not cpus:
+            try:
+                cpus = self.read_ulong(self.peb + (0xB8 if self._x64 else 0x64))
+            except Exception:
+                cpus = 0
+        cpus = max(1, min(cpus, 64))
+        image = {0: 0x14C, 9: 0x8664, 12: 0xAA64}.get(arch, 0x8664)
+        # system time: when the process started (seconds since 1970) -> FILETIME
+        seconds = 1735689600  # 2025-01-01, when the dump gives no plausible date
+        misc = self._minidump.misc_info
+        for candidate in (getattr(misc, "ProcessCreateTime", None), getattr(self._minidump.header, "TimeDateStamp", None)):
+            if candidate and 946684800 <= candidate < 4102444800:  # 2000 .. 2100
+                seconds = candidate
+                break
+        system_time = (seconds + 11644473600) * 10_000_000
+        interrupt_time = 4 * 3600 * 10_000_000  # 4 h since boot
+        multiplier = 0x0FA00000
+        tick_count = ((interrupt_time // 10_000) << 24) // multiplier
+
+        page = bytearray(PAGE_SIZE)
+
+        def ksystem_time(offset, value):
+            struct.pack_into("<III", page, offset, value & 0xFFFFFFFF, value >> 32, value >> 32)
+
+        struct.pack_into("<II", page, 0x0, tick_count & 0xFFFFFFFF, multiplier)  # TickCountLowDeprecated, TickCountMultiplier
+        ksystem_time(0x8, interrupt_time)                          # InterruptTime
+        ksystem_time(0x14, system_time)                            # SystemTime
+        struct.pack_into("<HH", page, 0x2C, image, image)          # ImageNumberLow / High
+        root = "C:\\Windows".encode("utf-16-le")
+        page[0x30:0x30 + len(root)] = root                         # NtSystemRoot
+        struct.pack_into("<I", page, 0x244, 0x200000)              # LargePageMinimum
+        struct.pack_into("<IIBxH", page, 0x260, build, product, 1, arch)  # NtBuildNumber, NtProductType, ProductTypeIsValid, NativeProcessorArchitecture
+        struct.pack_into("<II", page, 0x26C, major, minor)         # NtMajorVersion, NtMinorVersion
+        page[0x274:0x274 + 64] = bytes(features)                   # ProcessorFeatures[64]
+        struct.pack_into("<I", page, 0x2D0, suite | 0x10)          # SuiteMask (+ VER_SUITE_TERMINAL, as a live system)
+        struct.pack_into("<Q", page, 0x2F8, 0xC3)                  # TestRetInstruction
+        struct.pack_into("<Q", page, 0x300, 10_000_000)            # QpcFrequency
+        struct.pack_into("<IIi", page, 0x320, tick_count & 0xFFFFFFFF, tick_count >> 32, tick_count >> 32)  # TickCount
+        struct.pack_into("<IB", page, 0x3C0, cpus, 1)              # ActiveProcessorCount, ActiveGroupCount
+        return bytes(page), f"{major}.{minor}.{build}"
 
     def _fathom_load_segments(self, segments: list):
         """Writes the bytes of the memory segments of the dump into the committed pages."""
