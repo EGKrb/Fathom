@@ -105,7 +105,7 @@ decompiler/                          plugin Decompiler (decompile : le décompil
 novmp/                               NoVmp + VTIL (dévirtualisation de VMProtect, x64 et x86), vtildump, build.ps1
 vmpeel/                              vmpeel (sous-module, github.com/EGKrb/vmpeel) : dévirtualisation de VMProtect, peel
 sextant/                             Sextant (sous-module, github.com/EGKrb/sextant) : désassembleur, décompilateur, signatures
-die-helper/                          DiE-Helper (sous-module, github.com/EGKrb/DiE-Helper) : Detect It Easy + analyse de packing
+die-helper/                          DiE-Helper (sous-module, github.com/Zeyfrost/DiE-Helper) : Detect It Easy + analyse de packing
 remill/                              remill (sous-module, github.com/EGKrb/fathom-remill) : compilé pour Windows, build.ps1, dist\ (remill-lift)
 binja/                               plugin Binary Ninja (fathom_binja) et son test
 revng/                               rev.ng (sous-module, github.com/EGKrb/fathom-revng) : porté sous Windows, third_party/revng (modifié), patches/ (QEMU), build.ps1, dist\

@@ -20,7 +20,7 @@
 	url = ../../EGKrb/sextant
 [submodule "die-helper"]
 	path = die-helper
-	url = ../../EGKrb/DiE-Helper
+	url = ../../Zeyfrost/DiE-Helper
 	branch = helper
 [submodule "remill"]
 	path = remill

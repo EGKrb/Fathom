@@ -903,7 +903,7 @@ namespace
     }
 
     // ---------------------------------------------------------------------------------- DiE-Helper ---
-    // DiE-Helper (https://github.com/EGKrb/DiE-Helper): Detect It Easy with a Packing analysis (verdict, ranked
+    // DiE-Helper (https://github.com/Zeyfrost/DiE-Helper): Detect It Easy with a Packing analysis (verdict, ranked
     // indicators, original-entry-point candidates, unpacking hints). die\ in a release (its build: die.exe,
     // diec.exe, Qt 6, the signature database), ..\die-helper\release\die_win64_qt6 for a development build (the
     // submodule, after its build). Static: it reads files, never runs them. The commands work on the module's file,
