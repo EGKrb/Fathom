@@ -301,6 +301,10 @@ class SimpleTimer:
         diff = self.time - prev
         print(f"{name}: {diff*1000:.0f}ms")
 
+class MinidumpFormatError(ValueError):
+    """Fathom: a minidump the emulator cannot load (streams missing): a message, not a traceback."""
+
+
 class Dumpulator(Architecture):
     def __init__(self, minidump_file, *, trace=False, quiet=False, thread_id=None, debug_logs=False, world=None):
         self._quiet = quiet
@@ -500,7 +504,28 @@ class Dumpulator(Architecture):
             self.write(GDT_BASE + 8 * i, struct.pack("<Q", windows_gdt[i]))
         self.regs.gdtr = (0, GDT_BASE, 8 * len(windows_gdt) - 1, 0x0)
 
+    def _fathom_memory_segments(self) -> list:
+        """Fathom: the memory segments of the dump, Memory64List first (full memory), MemoryList
+        otherwise (WER crash minidump, MiniDumpNormal); [] when the dump has neither."""
+        for stream in (self._minidump.memory_segments_64, self._minidump.memory_segments):
+            if stream is not None and stream.memory_segments:
+                return stream.memory_segments
+        return []
+
     def _setup_memory(self):
+        # Fathom: the streams can be missing (a WER crash minidump has no MemoryInfoList, a
+        # MiniDumpNormal only a MemoryList): explicit tests and a clear error, not an AttributeError
+        segments = self._fathom_memory_segments()
+        missing = [name for name, stream in (("MemoryInfoList", self._minidump.memory_info),
+                                             ("Memory64List/MemoryList", segments or None),
+                                             ("ModuleList", self._minidump.modules)) if stream is None]
+        if not segments or self._minidump.modules is None:
+            raise MinidumpFormatError(f"minidump without {' / '.join(missing)} stream: no usable memory for the emulator,"
+                             " take a FullMemory+FullMemoryInfo dump (MiniDumpWithFullMemory |"
+                             " MiniDumpWithFullMemoryInfo, procdump -ma, hre dump)")
+        if self._minidump.memory_info is None:
+            self._fathom_setup_memory_without_info(segments)
+            return
         info: minidump.MinidumpMemoryInfo
         regions: List[List[minidump.MinidumpMemoryInfo]] = []
         mask = 0xFFFFFFFFFFFFFFFF if self._x64 else 0xFFFFFFFF
@@ -540,9 +565,95 @@ class Dumpulator(Architecture):
                     self.debug(f"committed: {hex(emu_addr)}, size: {hex(info.RegionSize)}, protect: {protect}")
                     self.memory.commit(info.BaseAddress, info.RegionSize, protect)
         self.memory._granularity = old_granularity
-        memory = self._minidump.get_reader().get_buffered_reader()
+        self._fathom_load_segments(segments)
+
+        self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
+        if len(potential_hv) == 1:
+            self.memory.set_region_info(potential_hv[0], "HYPERVISOR_SHARED_DATA")
+        elif len(potential_hv) > 1:
+            self.debug(f"Unexpected unaligned addresses: {' '.join([hex(x) for x in potential_hv])}")
+
+    def _fathom_setup_memory_without_info(self, segments: list):
+        """Fathom: a minidump without MemoryInfoList (WER crash minidump, MiniDumpNormal): the memory
+        map is rebuilt from the memory segments. Each module of the ModuleList is reserved as
+        MEM_IMAGE (its base starts a reservation, as ModuleManager.add requires), the other ranges as
+        MEM_PRIVATE, and every page carried by the dump is committed PAGE_EXECUTE_READWRITE (the real
+        protections are unknown: nothing is refused that the process could do)."""
+        protect = MemoryProtect.PAGE_EXECUTE_READWRITE
+        # page ranges carried by the dump, merged
+        ranges = []
+        for seg in sorted(segments, key=lambda s: s.start_virtual_address & self.addr_mask):
+            start = self.memory.containing_page(seg.start_virtual_address & self.addr_mask)
+            end = self.memory.align_page((seg.start_virtual_address & self.addr_mask) + seg.size)
+            if end <= start:
+                continue
+            if ranges and start <= ranges[-1][1]:
+                ranges[-1][1] = max(ranges[-1][1], end)
+            else:
+                ranges.append([start, end])
+        modules = []
+        for m in self._minidump.modules.modules:
+            base = m.baseaddress & self.addr_mask
+            modules.append((base, self.memory.align_page(base + m.size)))
+        modules.sort()
+        old_granularity = self.memory._granularity
+        self.memory._granularity = PAGE_SIZE
+        skipped = []
+
+        def reserve_commit(start, end, memory_type, commits):
+            try:
+                self.memory.reserve(start, end - start, protect, memory_type)
+                for c_start, c_end in commits:
+                    self.memory.commit(c_start, c_end - c_start, protect)
+            except (KeyError, AssertionError) as e:  # out of the user range, overlap
+                skipped.append((start, end, str(e)))
+
+        try:
+            for base, end in modules:
+                reserve_commit(base, end, MemoryType.MEM_IMAGE,
+                               [(max(s, base), min(e, end)) for s, e in ranges if s < end and e > base])
+            # what lies outside of the modules
+            for start, end in ranges:
+                pieces = [[start, end]]
+                for base, m_end in modules:
+                    cut = []
+                    for p_start, p_end in pieces:
+                        if m_end <= p_start or base >= p_end:
+                            cut.append([p_start, p_end])
+                            continue
+                        if p_start < base:
+                            cut.append([p_start, base])
+                        if m_end < p_end:
+                            cut.append([m_end, p_end])
+                    pieces = cut
+                for p_start, p_end in pieces:
+                    reserve_commit(p_start, p_end, MemoryType.MEM_PRIVATE, [(p_start, p_end)])
+        finally:
+            self.memory._granularity = old_granularity
+        for start, end, error in skipped:
+            self.debug(f"no MemoryInfoList: range {hex(start)}-{hex(end)} skipped ({error})")
+        self._fathom_load_segments(segments)
+        self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
+        print(f"[fathom] minidump without MemoryInfoList: memory map rebuilt from"
+              f" {len(segments)} segment(s) and {len(modules)} module(s), default protection {protect.name}"
+              f" (real page protections unknown)", file=sys.stderr)
+        # the emulator starts from ntdll (exports, system call numbers): a WER crash minidump that only
+        # carries the stacks does not have its image
+        ntdll = next((m for m in self._minidump.modules.modules
+                      if m.name.replace("/", "\\").lower().endswith("\\ntdll.dll") or m.name.lower() == "ntdll.dll"), None)
+        if ntdll is None or not self.memory.has_dump_data(ntdll.baseaddress & self.addr_mask, PAGE_SIZE):
+            raise MinidumpFormatError("minidump without MemoryInfoList whose memory does not hold the image of ntdll.dll"
+                             " (WER crash minidump: stacks only): no usable memory for the emulator, take a"
+                             " FullMemory+FullMemoryInfo dump (MiniDumpWithFullMemory | MiniDumpWithFullMemoryInfo,"
+                             " procdump -ma, hre dump)")
+
+    def _fathom_load_segments(self, segments: list):
+        """Writes the bytes of the memory segments of the dump into the committed pages."""
+        reader = self._minidump.get_reader()
+        reader.memory_segments = segments  # the same list as the memory map was built from
+        memory = reader.get_buffered_reader()
         seg: minidump.MinidumpMemorySegment
-        for seg in self._minidump.memory_segments_64.memory_segments:
+        for seg in segments:
             emu_addr = seg.start_virtual_address & self.addr_mask
             self.debug(f"initialize base: {hex(emu_addr)}, size: {hex(seg.size)}")
             memory.move(seg.start_virtual_address)
@@ -557,12 +668,6 @@ class Dumpulator(Architecture):
                 self._fathom_write_segment(emu_addr, data)
         self._pages.lazy = False
         self.memory._finalize_data_intervals()
-
-        self.memory.set_region_info(0x7ffe0000, "KUSER_SHARED_DATA")
-        if len(potential_hv) == 1:
-            self.memory.set_region_info(potential_hv[0], "HYPERVISOR_SHARED_DATA")
-        elif len(potential_hv) > 1:
-            self.debug(f"Unexpected unaligned addresses: {' '.join([hex(x) for x in potential_hv])}")
 
     def _fathom_write_segment(self, address: int, data: bytes):
         """Fathom: a memory segment of the dump that goes past the committed pages of its memory
@@ -973,6 +1078,8 @@ class Dumpulator(Architecture):
                     section.PointerToRawData_adj = section.VirtualAddress
             except pefile.PEFormatError as e:
                 self.error(f"Failed to parse module {hex(base)}[{hex(size)}]: {path}")
+                # Fathom: skipped (its image is not in the dump), not added with the PE of the previous one
+                continue
 
             # Do not trust these values from memory
             pe.OPTIONAL_HEADER.ImageBase = base

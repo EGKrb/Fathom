@@ -2608,8 +2608,11 @@ def main(argv=None) -> int:
         else:
             raise
     except Exception as e:
-        import traceback
-        traceback.print_exc()
+        if type(e).__name__ == "MinidumpFormatError":  # a dump the emulator cannot load: its message only
+            print(f"error: {e}", file=sys.stderr)
+        else:
+            import traceback
+            traceback.print_exc()
         result = dict(ok=False, error=f"{type(e).__name__}: {e}")
     finally:
         if args.result:
