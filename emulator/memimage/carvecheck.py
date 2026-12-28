@@ -5,7 +5,8 @@ deterministic (no real image, no admin, no driver, no network).
                                             exit 0 if every check passes (temporary files removed).
   python -I carvecheck.py --make <dir>      writes the synthetic images (for the CLI test of the bench):
                                             carve.dmp (PAGEDU64), carve.raw, carve-kernel.dmp (type 8),
-                                            carve-dup.dmp (two processes of the same name); prints JSON.
+                                            carve-dup.dmp (two processes of the same name), carve-wow64.dmp,
+                                            carve-nokusd.dmp (no KUSER_SHARED_DATA page); prints JSON.
   python -I carvecheck.py --verify-dump <dmp>
                                             Dumpulator loads the dump, starts from the extracted thread and
                                             runs the code of the synthetic ntdll (=42); prints JSON.
@@ -22,7 +23,9 @@ Groups:
              Dumpulator, extracted thread first, dp.call into the ntdll code page = 42, sha256 identical over
              two runs, paged-out pages kept MEM_RESERVE, by pid, build from the header / KUSER_SHARED_DATA,
              offsets_json route (uncovered build + user JSON, page tables only map), pdb route (offsets_from_pdb
-             SIMULATED: no real kernel PDB here) -> pdb wins, VAD layout from the PDB, identity warning.
+             SIMULATED: no real kernel PDB here) -> pdb wins, VAD layout from the PDB, identity warning;
+             KUSER_SHARED_DATA absent from the image (user + kernel views -> missing frame): warning, build from
+             the PAGEDU64 header, dump written, the reload synthesizes the page (with the page: nothing changes).
   error.*    no user pages (type 8) -> code 2, process not found -> 2, two processes same name -> 3 + list,
              uncovered build without offsets_json -> clear message naming --pdb / --offsets-json and the
              expected PDB (RSDS GUID read in the image), PDB absent -> clear message, ntdll absent -> clear message, no
@@ -91,6 +94,8 @@ class CarveFixture(ThreadFixture):
             self.phys[o:o + 15] = TARGET.encode()
         if kusd_build is not None:
             self._kusd(kusd_build)
+        elif no_user_kusd:                 # same frame as the user view on Windows: kernel view mapped, frame absent
+            self._kusd(None)
         if no_ntdll:                       # LDR entry 1 (ntdll): both names changed, same length
             self.w(H + 0x800 + 0x100, "C:\\Windows\\System32\\ntxll.dll".encode("utf-16-le"))
             self.w(H + 0x800 + 0x100 + 0x80, "ntxll.dll".encode("utf-16-le"))
@@ -101,6 +106,9 @@ class CarveFixture(ThreadFixture):
         self.q(pml4 * PAGE + ((KUSD_KVA >> 39) & 0x1FF) * 8, pte(pdpt))
         self.q(pdpt * PAGE + ((KUSD_KVA >> 30) & 0x1FF) * 8, pte(pd))
         self.q(pd * PAGE + ((KUSD_KVA >> 21) & 0x1FF) * 8, pte(pt))
+        if build is None:                  # PTE present, frame absent from the image (PAGEDU64 hole)
+            self.q(pt * PAGE + ((KUSD_KVA >> 12) & 0x1FF) * 8, pte(HOLE_PFN) | (1 << 63))
+            return
         self.q(pt * PAGE + ((KUSD_KVA >> 12) & 0x1FF) * 8, pte(page) | (1 << 63))
         struct.pack_into("<I", self.phys, page * PAGE + 0x260, 0xF0000000 | build)
         struct.pack_into("<II", self.phys, page * PAGE + 0x26C, 10, 0)
@@ -223,7 +231,8 @@ def make_images(d, off):
             "raw": CarveFixture(off, kusd_build=19041).write_raw(os.path.join(d, "carve.raw")),
             "kernel": CarveFixture(off).write_type(os.path.join(d, "carve-kernel.dmp"), 8),
             "dup": CarveFixture(off, rename=False).write(os.path.join(d, "carve-dup.dmp")),
-            "wow64": WoW64Fixture(off).write(os.path.join(d, "carve-wow64.dmp"))}
+            "wow64": WoW64Fixture(off).write(os.path.join(d, "carve-wow64.dmp")),
+            "nokusd": CarveFixture(off, no_user_kusd=True).write(os.path.join(d, "carve-nokusd.dmp"))}
     return {"ok": True, "images": imgs, "name": TARGET, "pid": P_PID, "dup_name": "svchost.exe",
             "head_va": f"0x{PS_APH:X}", "thread": T_MAIN, "ret": RET}
 
@@ -251,6 +260,8 @@ def load_and_run(path):
         res = {"thread": dp.thread_id, "rip": dp.regs.rip, "rsp": dp.regs.rsp, "rax": dp.regs.rax,
                "teb": dp.teb, "peb": dp.peb, "teb_peb": dp.read_ptr(dp.teb + 0x60),
                "modules": sorted(m.name.lower().rsplit("\\", 1)[-1] for m in dp.modules)}
+        res["kusd_synthesized"] = bool(getattr(dp, "_fathom_kuser_synthesized", False))
+        res["kusd_major"] = dp.read_ulong(USER_KUSD + 0x26C)
         res["ret"] = dp.call(N + 0x1000, [])
     finally:
         fh = getattr(getattr(dp, "_minidump", None), "file_handle", None)
@@ -304,6 +315,21 @@ def check_carve(c, tmp, off):
                                     any("MEM_RESERVE" in w for w in r1["warnings"]))
     rp = carve_process_minidump(img, pid=P_PID, out=out2, verify=False)
     c["carve.by_pid"] = rp["ok"] and rp["sha256"] == r1["sha256"]
+    # KUSER_SHARED_DATA absent from the image (user AND kernel views -> frame missing): warning, build from the
+    # PAGEDU64 header, dump written, the reload synthesizes the page; with the page: no warning, nothing synthesized
+    kw = "KUSER_SHARED_DATA (0x7FFE0000) absente"
+    nk = CarveFixture(off, no_user_kusd=True).write(os.path.join(tmp, "nokusd.dmp"))
+    rk = carve_process_minidump(nk, name=TARGET, out=out2)
+    lk = load_and_run(out2)
+    c["carve.no_user_kusd_warns"] = rk["ok"] and rk["code"] == 0 and any(kw in w and "synthétise" in w for w in rk["warnings"])
+    c["carve.no_user_kusd_build_header"] = (rk["build"] == 19041 and rk["build_source"] == "en-tête PAGEDU64" and
+                                            any("KUSER_SHARED_DATA illisible" in w and "absente" in w for w in rk["warnings"]))
+    c["carve.no_user_kusd_reload"] = (rk["verify"]["kuser_synthesized"] is True and rk["verify"]["thread"] == T_MAIN and
+                                      lk["kusd_synthesized"] and lk["kusd_major"] == 10 and lk["ret"] == RET and
+                                      lk["thread"] == T_MAIN and rk["modules"] == r1["modules"] and rk["threads"] == r1["threads"])
+    c["carve.with_user_kusd_unchanged"] = (not any(kw in w for w in r1["warnings"]) and r1["verify"]["kuser_synthesized"] is False
+                                           and lr["kusd_synthesized"] is False)
+    res["nokusd_ret"] = lk["ret"]
     # raw: DTB discovered (PML4 self-reference), build from KUSER_SHARED_DATA, head_va explicit
     raw = CarveFixture(off, kusd_build=19041).write_raw(os.path.join(tmp, "carve.raw"))
     rr = carve_process_minidump(raw, name=TARGET, out=out2, head_va=PS_APH)
@@ -381,9 +407,6 @@ def check_errors(c, tmp, off):
     nt = CarveFixture(off, eth_missing=1).write(os.path.join(tmp, "nothread.dmp"))
     code, msg = _carve_err(image=nt, name=TARGET, out=out)
     c["error.no_emulatable_thread"] = code == 1 and "aucun thread émulable" in msg
-    nk = CarveFixture(off, no_user_kusd=True).write(os.path.join(tmp, "nokusd.dmp"))
-    code, msg = _carve_err(image=nk, name=TARGET, out=out)
-    c["error.no_user_kusd"] = code == 1 and "KUSER_SHARED_DATA (0x7FFE0000) absente" in msg
     raw = CarveFixture(off, kusd_build=19041).write_raw(os.path.join(tmp, "e.raw"))
     code, msg = _carve_err(image=raw, name=TARGET, out=out)
     c["error.raw_needs_head_va"] = code == 1 and "PsActiveProcessHead inconnu" in msg and "--head-va" in msg
@@ -737,7 +760,7 @@ def main(argv):
         try:
             lr = load_and_run(argv[1])
             r = {"ok": lr["ret"] == RET and lr["thread"] == T_MAIN, "thread": lr["thread"], "ret": lr["ret"],
-                 "modules": lr["modules"]}
+                 "modules": lr["modules"], "kusd_synthesized": lr["kusd_synthesized"]}
         except Exception as e:                      # noqa: BLE001
             r = {"ok": False, "error": f"{type(e).__name__}: {e}"[:300]}
     elif not argv:

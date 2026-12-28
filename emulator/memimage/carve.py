@@ -27,7 +27,8 @@ MemProcFS, no vmm.dll, no wineye, 100 % offline. It only ASSEMBLES the bricks of
                              LAZY page_iter; VAD layout from the PDB (pdb), else 19041 for 19041-19043,
                              page tables only otherwise
   threads                 -> only teb_ok threads, pick_emulatable_thread FIRST (none -> clear error);
-                             KUSER_SHARED_DATA 0x7FFE0000 must be present (Dumpulator reads it) -> else clear error
+                             KUSER_SHARED_DATA 0x7FFE0000 absent from the image -> warning, the emulator
+                             synthesizes the page at load time (checked at reload)
   minidump_writer         -> written IN STREAMING mode (page_iter, two passes, one chunk in memory)
   dumpulator              -> the dump is RELOADED to check it (thread, modules, ntdll 'MZ'); failure -> error
 
@@ -61,7 +62,7 @@ from memimage.threads import enumerate_threads, pick_emulatable_thread, ThreadEr
 from memimage.minidump_writer import write_minidump, MinidumpWriterError, MEM_COMMIT, MEM_RESERVE  # noqa: E402
 
 VAD_BUILDS = (19041, 19042, 19043)       # builds where the _MMVAD_SHORT layout VAD_19041 is assumed
-USER_KUSD = 0x7FFE0000                   # user view of KUSER_SHARED_DATA: Dumpulator reads it at load time
+USER_KUSD = 0x7FFE0000                   # user view of KUSER_SHARED_DATA: synthesized by the emulator if absent
 OK, FAIL, NOT_FOUND, AMBIGUOUS = 0, 1, 2, 3
 RESERVE_NOTE = ("pages paginées / jamais touchées / absentes de l'image laissées en MEM_RESERVE (aucun zéro "
                 "fabriqué) : un accès y fait une faute dans l'émulateur")
@@ -119,7 +120,7 @@ def verify_minidump(path, tid, ntdll_base):
         res = {"thread": dp.thread_id, "modules": len(list(dp.modules)), "rip": dp.regs.rip,
                "ntdll_mz": bytes(dp.read(ntdll_base, 2)) == b"MZ", "teb": dp.teb, "peb": dp.peb,
                "ntdll_bound": bound is not None and bound.base == ntdll_base, "wow64": bool(dp.wow64),
-               "x64": bool(dp._x64)}
+               "x64": bool(dp._x64), "kuser_synthesized": bool(getattr(dp, "_fathom_kuser_synthesized", False))}
     except Exception as e:
         raise CarveError(FAIL, f"minidump écrit ({path}) mais Dumpulator ne le recharge pas : "
                                f"{type(e).__name__}: {str(e)[:300]} — ne l'utilise pas tel quel") from None
@@ -264,9 +265,11 @@ def carve_process_minidump(image, pid=None, name=None, out=None, build=None, off
                                    f"un contexte user CS 0x33 / SS 0x2B et un TEB lisible){wow}"
                                    f"{' — ' + notes if notes else ''}")
         kept = [first] + [t for t in ths if t is not first and t.teb_ok]
-        if not any(r.state == MEM_COMMIT and r.base <= USER_KUSD < r.base + r.size for r in regions):
-            raise CarveError(FAIL, f"KUSER_SHARED_DATA (0x{USER_KUSD:X}) absente du processus {proc.pid} dans l'image "
-                                   "(page non présente) : Dumpulator la lit au chargement")
+        kusd_absent = not any(r.state == MEM_COMMIT and r.base <= USER_KUSD < r.base + r.size for r in regions)
+        if kusd_absent:
+            warnings.append(f"KUSER_SHARED_DATA (0x{USER_KUSD:X}) absente du processus {proc.pid} dans l'image (page non "
+                            "présente) : l'émulateur la synthétise au chargement (version / build du SystemInfo, horloge "
+                            "virtuelle ; pas les octets réels de la machine)")
         # e. write (streaming) + reload
         system = {"build": bnum}
         if isinstance(meta.get("processors"), int) and 1 <= meta["processors"] <= 255:
@@ -313,6 +316,9 @@ def carve_process_minidump(image, pid=None, name=None, out=None, build=None, off
             res["warnings"].append(f"{pit.short_reads} lecture(s) courte(s) pendant l'écriture : complétées par des zéros")
     if verify:
         res["verify"] = verify_minidump(out, first.tid, mods.ntdll.base)
+        if kusd_absent and not res["verify"]["kuser_synthesized"]:
+            raise CarveError(FAIL, f"minidump rechargé mais l'émulateur n'a pas synthétisé KUSER_SHARED_DATA (0x{USER_KUSD:X}, "
+                                   f"absente de l'image) : ne l'utilise pas tel quel : {out}")
     return res
 
 
